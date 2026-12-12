@@ -1,0 +1,44 @@
+id: basics-quiz
+title: Basics check-in
+xp: 50
+questions:
+  - prompt: Bazaar's web app gets the API's address from `services__api__http__0`. What put that variable there?
+    options:
+      - "`AddServiceDefaults()` in Bazaar.Web"
+      - "`.WithReference(api)` on the web resource in the AppHost"
+      - "`.WaitFor(api)` on the web resource"
+      - The `ApiBaseUrl` setting in appsettings.json
+    answer: 1
+    explanation: A reference is what passes the API's endpoints into web as configuration. ServiceDefaults turns on the resolver that reads them, and WaitFor only changes start order.
+  - prompt: You remove `.WaitFor(api)` but keep `.WithReference(api)`. What's most likely to happen on `aspire run`?
+    options:
+      - Web fails to build
+      - Web can't find the API at all
+      - Web starts right away, and its first requests can fail while the API is still starting
+      - Nothing changes, WaitFor is only for containers
+    answer: 2
+    explanation: The reference still provides the address. Without WaitFor, web doesn't wait for api's health check, so early requests can race it.
+  - prompt: Why does `https+http://api` work as an HttpClient base address in Bazaar.Web?
+    options:
+      - ServiceDefaults adds service discovery to every HttpClient, and it resolves `api` from configuration, preferring HTTPS
+      - Aspire runs a DNS server that knows about `api`
+      - The AppHost rewrites the URL in the compiled web app
+      - It only works in the dashboard's proxy
+    answer: 0
+    explanation: Service discovery reads the `services__api__*` configuration the reference provided. The scheme list means "try https, fall back to http".
+  - prompt: The store name is a parameter instead of a hardcoded string. What does that buy you when you deploy?
+    options:
+      - Nothing, parameters only matter locally
+      - It's encrypted automatically
+      - The deployment asks for it, or reads it from configuration, so each environment can set its own value without code changes
+      - It makes the web app start faster
+    answer: 2
+    explanation: Parameters are inputs to the app model. Locally they come from configuration or a prompt, and deployment tooling asks for them or maps them to environment settings.
+  - prompt: The web app reports healthy but every page shows an error. What's the fastest way to see why with Aspire?
+    options:
+      - Add Console.WriteLine calls and rebuild
+      - Open the dashboard, find the failed request in Traces, and follow it across web and api
+      - Restart the AppHost until it works
+      - Check the AppHost's appsettings.json
+    answer: 1
+    explanation: ServiceDefaults sends traces and logs to the dashboard, so one trace shows the web request, the outgoing call and what the API did with it.

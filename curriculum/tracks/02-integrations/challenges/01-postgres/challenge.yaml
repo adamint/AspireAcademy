@@ -1,0 +1,64 @@
+id: integrations-postgres
+title: Give the catalog a PostgreSQL database
+order: 1
+xp: 175
+summary: Replace the hardcoded catalog with products read from PostgreSQL.
+lesson: 01-postgres
+mode: run
+task: |
+  Put Bazaar's catalog in PostgreSQL. The starter includes `Bazaar.Api/ProductStore.cs` and the `Aspire.Npgsql` package, but the API still reads its hardcoded list.
+
+  1. Add `Aspire.Hosting.PostgreSQL` (17.0.1) to `Bazaar.AppHost`. Add a PostgreSQL server named `postgres` and a database named `catalogdb`.
+  2. Give `api` a reference to `catalogdb` and make it wait for `catalogdb`.
+  3. In `Bazaar.Api`, register the `catalogdb` data source and `ProductStore`. After building the app and before running it, resolve the store and call `InitializeAsync()`.
+  4. Replace the hardcoded list and have both product routes use the store. Keep the 404 for an unknown product ID. `ProductStore.cs` already defines the `Product` record.
+
+  Run `aspire run` and open the store. Look for "Cast iron skillet", which only appears in the database seed.
+hints:
+  - "Call `AddDatabase` on the PostgreSQL server resource. Use the returned database resource for both the API reference and wait."
+  - "`builder.AddNpgsqlDataSource(\"catalogdb\")` registers the data source. `builder.Services.AddSingleton<ProductStore>()` lets you inject the store into each route."
+  - "Use `GetRequiredService<ProductStore>()` on `app.Services` to initialize the store. Its `ListAsync` and `FindAsync` methods accept the request's `CancellationToken`."
+docs:
+  - title: Set up PostgreSQL in the AppHost
+    url: https://aspire.dev/integrations/databases/postgres/postgres-host/
+  - title: Connect to PostgreSQL
+    url: https://aspire.dev/integrations/databases/postgres/postgres-connect/
+checks:
+  - id: postgres-server
+    name: postgres is a PostgreSQL server
+    type: resource
+    resource: postgres
+    kind: postgresServer
+    hint: Add a server resource with AddPostgres("postgres").
+  - id: catalog-database
+    name: catalogdb is a PostgreSQL database
+    type: resource
+    resource: catalogdb
+    kind: postgresDatabase
+    hint: Call AddDatabase("catalogdb") on the PostgreSQL server resource.
+  - id: api-references-catalog
+    name: api references catalogdb
+    type: reference
+    from: api
+    to: catalogdb
+    hint: Reference the database returned by AddDatabase, not the server.
+  - id: api-waits-for-catalog
+    name: api waits for catalogdb
+    type: waitsFor
+    from: api
+    to: catalogdb
+    hint: Call WaitFor on api with the database resource.
+  - id: api-gets-catalog-connection
+    name: api receives the catalogdb connection string
+    type: env
+    resource: api
+    variable: ConnectionStrings__catalogdb
+    contains: "{catalogdb.connectionString}"
+    hint: WithReference on the database injects the connection string under its resource name.
+  - id: api-serves-seeded-product
+    name: The catalog returns Cast iron skillet from the seed
+    type: http
+    resource: api
+    path: /products
+    contains: Cast iron skillet
+    hint: Initialize ProductStore at startup and use ListAsync in the GET /products handler.

@@ -1,0 +1,35 @@
+id: extending-health-and-urls
+title: Show when the preview inbox is ready
+order: 3
+xp: 125
+summary: Check Mailpit readiness over HTTP and give the inbox link a name in the dashboard.
+lesson: 03-health-and-urls
+mode: run
+task: |
+  Give the inbox a readiness signal that checks Mailpit, not just whether its container started.
+
+  1. In `AddMailPit`, add an HTTP health check that requests `/readyz` on the named `http` endpoint.
+  2. Use `WithUrlForEndpoint` to label the existing `http` link `Preview inbox`. Keep it pointed at the inbox root, not at the readiness endpoint.
+
+  Run `aspire run`. Wait for `mail` to show as healthy, open **Preview inbox**, and send another test email from the API. Open `/readyz` on the same host to see the response Aspire checks.
+hints:
+  - "Mailpit's readiness endpoint is on its HTTP port, not its SMTP port."
+  - "In the URL callback, set `DisplayText`. You don't need to construct a URL from the host and port."
+docs:
+  - title: HTTP health checks for resources
+    url: https://aspire.dev/fundamentals/health-checks/#http-health-checks-for-resources
+  - title: Define custom resource URLs
+    url: https://aspire.dev/fundamentals/custom-resource-urls/
+parameters:
+  store-name: Bazaar preview
+checks:
+  - id: mail-has-health-check
+    name: mail has a health check
+    type: healthCheck
+    resource: mail
+    hint: Attach an HTTP health check to the MailPit resource.
+  - id: mail-is-healthy
+    name: Mailpit becomes healthy when it starts
+    type: healthy
+    resource: mail
+    hint: Check /readyz on the http endpoint. Open the mail console logs if it doesn't start.

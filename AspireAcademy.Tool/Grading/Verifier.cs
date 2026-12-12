@@ -1,10 +1,11 @@
+using System.Text.RegularExpressions;
 using AspireAcademy.Tool.Curriculum;
 using AspireAcademy.Tool.Workspace;
 
 namespace AspireAcademy.Tool.Grading;
 
 // Maintainer check: every reference solution passes and every deliberately wrong solution fails.
-public static class Verifier
+public static partial class Verifier
 {
     public sealed record Outcome(string Challenge, string Variant, bool ExpectedPass, GradeReport Report)
     {
@@ -34,6 +35,10 @@ public static class Verifier
                 Directory.Delete(dest, recursive: true);
             }
             materialize(dest);
+            if (Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_ASPIRE_VERSION") is { Length: > 0 } version)
+            {
+                RetargetAspire(dest, version);
+            }
             var report = await ChallengeGrader.GradeAsync(challenge, dest, ct: ct);
             var outcome = new Outcome(challenge.Id, variant, expectedPass, report);
             outcomes.Add(outcome);
@@ -41,4 +46,22 @@ public static class Verifier
             log?.Invoke($"{(outcome.Ok ? "ok  " : "BAD ")} {challenge.Id} {variant}: {(report.Passed ? "passed" : "failed")}{(failures.Length > 0 ? $" ({failures})" : "")}");
         }
     }
+
+    // The weekly drift check sets ASPIRE_ACADEMY_ASPIRE_VERSION to the latest stable Aspire and verifies every challenge against it.
+    public static void RetargetAspire(string root, string version)
+    {
+        foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".csproj", StringComparison.Ordinal) || f.EndsWith(".props", StringComparison.Ordinal)))
+        {
+            var text = File.ReadAllText(file);
+            var updated = AspirePackageVersion().Replace(text, m => $"{m.Groups[1].Value}{version}\"");
+            if (updated != text)
+            {
+                File.WriteAllText(file, updated);
+            }
+        }
+    }
+
+    [GeneratedRegex(@"(Include=""Aspire\.[^""]+""\s+Version="")[^""]+""")]
+    private static partial Regex AspirePackageVersion();
 }

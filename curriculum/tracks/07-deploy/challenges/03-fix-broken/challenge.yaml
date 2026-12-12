@@ -1,0 +1,52 @@
+id: deploy-fix-broken
+title: Fix a worker that loses its connection when published
+order: 3
+xp: 150
+summary: Diagnose the worker's missing RabbitMQ connection in the Compose output and repair the AppHost model.
+lesson: 03-fix-broken
+mode: publish
+task: |
+  Bazaar accepts orders locally, but the generated Compose config doesn't give `worker` a RabbitMQ connection.
+
+  1. Start in a fresh folder with `aspire-academy start deploy-fix-broken --dir bazaar-deploy-repair`. Switching challenges in place won't replace the AppHost with the broken starter.
+  2. In that workspace, run `aspire publish -o ./compose-before`. Compare `ConnectionStrings__messaging` under `api` and under `worker`.
+  3. Fix `Bazaar.AppHost/AppHost.cs` so both projects get their connection from the same `messaging` resource in the publish model. Keep the worker's existing startup wait. Don't hardcode a broker URL or change either service.
+  4. Run `aspire publish -o ./compose-after` and compare the two files again.
+
+  With `aspire run`, the API should still accept an order and the worker should still log its ID. You don't need to start the published stack.
+hints:
+  - "Check which AppHost declarations `aspire run` executes that `aspire publish` doesn't."
+  - "Waiting for RabbitMQ and receiving its connection string are two different things."
+  - "Compare the worker's setup with the reference on the API. Only one of them depends on the execution mode."
+docs:
+  - title: Aspire deployment overview
+    url: https://aspire.dev/deployment/overview/
+  - title: Set up RabbitMQ in the AppHost
+    url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
+checks:
+  - id: worker-references-broker
+    name: The worker references messaging in the publish model
+    type: reference
+    from: worker
+    to: messaging
+    hint: Reference messaging from the worker without limiting the reference to run mode.
+  - id: worker-gets-broker-connection
+    name: The worker gets the broker connection from the publish model
+    type: env
+    resource: worker
+    variable: ConnectionStrings__messaging
+    value: "{messaging.connectionString}"
+    hint: Pass the RabbitMQ resource reference to the worker rather than setting a host or URL by hand.
+  - id: worker-waits-for-broker
+    name: The worker still waits for messaging
+    type: waitsFor
+    from: worker
+    to: messaging
+    hint: Keep the worker's WaitFor call as well as the reference to messaging.
+  - id: api-keeps-broker-connection
+    name: The API still gets its connection to the same broker
+    type: env
+    resource: api
+    variable: ConnectionStrings__messaging
+    value: "{messaging.connectionString}"
+    hint: Keep the existing reference from api to messaging.

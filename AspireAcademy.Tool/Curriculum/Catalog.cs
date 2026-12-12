@@ -15,6 +15,7 @@ public sealed class Track
     [YamlIgnore] public string Directory { get; set; } = "";
     [YamlIgnore] public List<Lesson> Lessons { get; set; } = [];
     [YamlIgnore] public List<Challenge> Challenges { get; set; } = [];
+    [YamlIgnore] public Quiz? Quiz { get; set; }
     [YamlIgnore] public string AppDirectory => Path.Combine(Directory, "app");
 }
 
@@ -26,6 +27,26 @@ public sealed class Lesson
     public int Xp { get; set; } = 20;
     public string? Challenge { get; set; }
     [YamlIgnore] public string Body { get; set; } = "";
+}
+
+// Quizzes only cover what a challenge can't check, like tradeoffs. They're answered on the site.
+public sealed class Quiz
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public int Xp { get; set; } = 50;
+    public List<QuizQuestion> Questions { get; set; } = [];
+
+    // Passing takes at least 80% right.
+    public bool IsPassing(int correct) => Questions.Count > 0 && correct * 5 >= Questions.Count * 4;
+}
+
+public sealed class QuizQuestion
+{
+    public string Prompt { get; set; } = "";
+    public List<string> Options { get; set; } = [];
+    public int Answer { get; set; }
+    public string Explanation { get; set; } = "";
 }
 
 public sealed class DocLink
@@ -46,6 +67,7 @@ public sealed class Challenge
     public List<string> Hints { get; set; } = [];
     public List<DocLink> Docs { get; set; } = [];
     public Dictionary<string, string> Parameters { get; set; } = [];
+    public string Mode { get; set; } = CheckModes.Run;
     public List<CheckSpec> Checks { get; set; } = [];
 
     [YamlIgnore] public Track Track { get; set; } = null!;
@@ -100,6 +122,8 @@ public sealed class Catalog
             track.Directory = Path.Combine(root, "tracks", track.Folder);
             track.Lessons = LoadLessons(Path.Combine(track.Directory, "lessons"));
             track.Challenges = LoadChallenges(track);
+            var quizPath = Path.Combine(track.Directory, "quiz.yaml");
+            track.Quiz = File.Exists(quizPath) ? Yaml.Deserialize<Quiz>(File.ReadAllText(quizPath)) : null;
         }
         return new Catalog { Root = root, Tracks = [.. index.Tracks.OrderBy(t => t.Order)] };
     }

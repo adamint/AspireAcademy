@@ -1,0 +1,62 @@
+id: deploy-parameters-in-prod
+title: Pass deployment settings as parameters
+order: 2
+xp: 150
+summary: Keep the store name and database password configurable without putting deployment values in the AppHost.
+lesson: 02-parameters-in-prod
+mode: publish
+task: |
+  Give the deployment a named input for the PostgreSQL password. The store name should also stay configurable.
+
+  1. Keep `store-name` as a non-secret parameter passed to `web` as `Store__Name` in both modes.
+  2. Add a secret parameter named `postgres-password`. Pass it to the `postgres` server when you add the resource. Don't put a password in source or appsettings.
+  3. Keep the API's reference to `catalogdb` so the PostgreSQL integration still produces `ConnectionStrings__catalogdb`.
+  4. Publish again and inspect the inputs in `compose-preview/.env` and the references in `docker-compose.yaml`. Leave the published inputs unfilled for this exercise.
+
+  For `aspire run`, supply a local password through the AppHost's user secrets or the dashboard. If you already have a PostgreSQL volume, use its existing password or work in a fresh workspace.
+hints:
+  - "Declare what the app needs in both modes. Supply its value in the environment where you use it."
+  - "`AddParameter` has a `secret` argument. `AddPostgres` accepts a parameter resource as its `password` argument."
+  - "The API gets its connection string from the `catalogdb` reference. It doesn't need a second copy of the password."
+docs:
+  - title: External parameters
+    url: https://aspire.dev/fundamentals/external-parameters/
+  - title: Set up PostgreSQL in the AppHost
+    url: https://aspire.dev/integrations/databases/postgres/postgres-host/
+parameters:
+  store-name: Grader Test Market
+  postgres-password: grader-only-db-input
+checks:
+  - id: store-name-input
+    name: The publish model keeps store-name as a non-secret parameter
+    type: parameter
+    resource: store-name
+    secret: false
+    hint: Declare store-name outside any run-only condition.
+  - id: storefront-uses-input
+    name: The storefront gets the supplied store name in publish mode
+    type: env
+    resource: web
+    variable: Store__Name
+    value: Grader Test Market
+    hint: Pass the store-name parameter to Store__Name on web in both modes.
+  - id: database-secret
+    name: The publish model has a secret named postgres-password
+    type: parameter
+    resource: postgres-password
+    secret: true
+    hint: Add postgres-password with secret set to true outside any run-only condition.
+  - id: postgres-uses-input
+    name: PostgreSQL gets the supplied password in publish mode
+    type: env
+    resource: postgres
+    variable: POSTGRES_PASSWORD
+    value: grader-only-db-input
+    hint: Pass the postgres-password parameter to AddPostgres as its password argument.
+  - id: api-gets-catalog-connection
+    name: The API gets the catalog database connection from the publish model
+    type: env
+    resource: api
+    variable: ConnectionStrings__catalogdb
+    value: "{catalogdb.connectionString}"
+    hint: Keep the API's reference to catalogdb rather than replacing it with a connection string literal.

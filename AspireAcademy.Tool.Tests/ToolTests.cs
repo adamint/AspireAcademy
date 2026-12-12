@@ -109,6 +109,26 @@ public class MaterializerTests
     }
 
     [Fact]
+    public void SwitchingAddsProvidedFilesWithoutOverwriting()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var root = Path.Combine(Repo.TempDir(), "bazaar");
+        var redis = catalog.FindChallenge("integrations-redis")!;
+        Materializer.Solution(redis, root);
+        new LearnerWorkspace { Root = root, ChallengeId = redis.Id }.Save();
+        var apiProject = Path.Combine(root, "Bazaar.Api", "Bazaar.Api.csproj");
+        File.AppendAllText(apiProject, "<!-- mine -->");
+
+        var (ok, message) = new Academy(catalog, root).Start("integrations-messaging", null, reset: false);
+
+        Assert.True(ok);
+        Assert.True(File.Exists(Path.Combine(root, "Bazaar.Worker", "OrderWorker.cs")));
+        Assert.EndsWith("<!-- mine -->", File.ReadAllText(apiProject));
+        Assert.Contains("Bazaar.Worker", message);
+        Assert.Contains("Bazaar.Api.csproj", message);
+    }
+
+    [Fact]
     public void StartRefusesNonEmptyFolder()
     {
         var cwd = Repo.TempDir();
@@ -122,6 +142,25 @@ public class MaterializerTests
 
 public class AppHostLocatorTests
 {
+    [Fact]
+    public void RetargetsAspirePackagesOnly()
+    {
+        var dir = Directory.CreateTempSubdirectory("aa-retarget-").FullName;
+        var csproj = Path.Combine(dir, "App.csproj");
+        File.WriteAllText(csproj, """
+            <Project><ItemGroup>
+              <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+              <PackageReference Include="Aspire.Hosting.Redis"   Version="17.0.1" />
+              <PackageReference Include="Npgsql" Version="9.0.0" />
+            </ItemGroup></Project>
+            """);
+        Verifier.RetargetAspire(dir, "17.1.0");
+        var text = File.ReadAllText(csproj);
+        Assert.Equal(2, text.Split("17.1.0").Length - 1);
+        Assert.Contains("Version=\"9.0.0\"", text);
+        Assert.Equal("17.1.0", AppHostLocator.TryRead(csproj)!.AspireVersion);
+    }
+
     static string Write(string dir, string name, string xml)
     {
         Directory.CreateDirectory(dir);
@@ -197,7 +236,14 @@ public class AppHostLocatorTests
 [Trait("Category", "Challenges")]
 public class ChallengeVerificationTests
 {
-    public static TheoryData<string> ChallengeIds() => [.. Catalog.Load(Repo.Curriculum).Challenges.Select(c => c.Id)];
+    // CI runs one job per track by setting ASPIRE_ACADEMY_TRACK.
+    public static TheoryData<string> ChallengeIds() =>
+    [
+        .. Catalog.Load(Repo.Curriculum).Tracks
+            .Where(t => Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_TRACK") is not { Length: > 0 } only || t.Id == only)
+            .SelectMany(t => t.Challenges)
+            .Select(c => c.Id),
+    ];
 
     [Theory]
     [MemberData(nameof(ChallengeIds))]

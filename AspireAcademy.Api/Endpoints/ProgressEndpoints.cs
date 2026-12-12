@@ -24,6 +24,7 @@ public static class ProgressEndpoints
             t.Summary,
             Lessons = t.Lessons.Select(l => new { Key = ContentIndex.LessonKey(t, l), l.Id, l.Title, l.Order, l.Xp, l.Challenge }),
             Challenges = t.Challenges.Select(c => new { c.Id, c.Title, c.Order, c.Xp, c.Summary }),
+            Quiz = t.Quiz is { } q ? new { q.Id, q.Title, q.Xp, Questions = q.Questions.Count } : null,
         }));
 
         api.MapGet("/achievements", (ContentIndex content) => content.Achievements);
@@ -32,6 +33,40 @@ public static class ProgressEndpoints
             period is LeaderboardService.Weekly or LeaderboardService.AllTime
                 ? Results.Ok(await leaderboards.GetAsync(period, ct))
                 : Results.NotFound());
+
+        // Anyone can check their answers. Signed-in learners also get XP the first time they pass.
+        api.MapPost("/quizzes/{quizId}/check", async (string quizId, QuizSubmission body, ClaimsPrincipal principal, IAcademyStore store, ContentIndex content, TimeProvider time, CancellationToken ct) =>
+        {
+            if (!content.Quizzes.TryGetValue(quizId, out var quiz))
+            {
+                return Results.NotFound();
+            }
+            if (body.Answers is not { } answers || answers.Count != quiz.Questions.Count)
+            {
+                return Results.BadRequest(new { error = $"Send one answer for each of the {quiz.Questions.Count} questions." });
+            }
+            var results = quiz.Questions.Select((q, i) => new QuizAnswer(answers[i] == q.Answer, q.Answer, q.Explanation)).ToList();
+            var correct = results.Count(r => r.Correct);
+            var passed = quiz.IsPassing(correct);
+            if (!passed || principal.Identity?.IsAuthenticated != true || await store.GetUserAsync(principal.UserId(), ct) is null)
+            {
+                return Results.Ok(new { Correct = correct, Total = results.Count, Passed = passed, Results = results, Award = (object?)null });
+            }
+            Award award = null!;
+            var user = await store.UpdateUserAsync(principal.UserId(), u =>
+            {
+                award = Progression.CompleteQuiz(u!, content, quizId, time.GetUtcNow());
+                return u!;
+            }, ct);
+            return Results.Ok(new
+            {
+                Correct = correct,
+                Total = results.Count,
+                Passed = passed,
+                Results = results,
+                Award = new { award.Xp, award.NewAchievements, award.AlreadyDone, Profile = Profile(user, time) },
+            });
+        });
 
         var me = api.MapGroup("/me").RequireAuthorization();
 
@@ -125,6 +160,7 @@ public static class ProgressEndpoints
             user.HideFromLeaderboard,
             Lessons = user.Lessons.Keys.Order(),
             Challenges = user.Challenges.Where(c => c.Value.PassedAt is not null).Select(c => c.Key).Order(),
+            Quizzes = user.Quizzes.Keys.Order(),
             user.Achievements,
         };
     }
@@ -132,4 +168,6 @@ public static class ProgressEndpoints
     public sealed record Settings(bool HideFromLeaderboard);
     public sealed record SubmittedCheck(string Id, bool Passed);
     public sealed record ChallengeSubmission(List<SubmittedCheck> Results, string? ToolVersion);
+    public sealed record QuizSubmission(List<int>? Answers);
+    public sealed record QuizAnswer(bool Correct, int Answer, string Explanation);
 }

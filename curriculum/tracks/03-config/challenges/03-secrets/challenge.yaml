@@ -1,0 +1,37 @@
+id: config-secrets
+title: Pass an API key without committing it
+order: 3
+xp: 125
+summary: Mark the payment API key as secret and inject it only into Bazaar.Api.
+lesson: 03-secrets
+mode: run
+task: |
+  1. Declare a secret parameter named `payments-key` in the AppHost.
+  2. Pass it to `api` as `Payments__ApiKey` without writing a value into the repo.
+  3. In development only, add `GET /payments/configured` to Bazaar.Api. Return whether `Payments:ApiKey` is set, not the value.
+  4. Use `aspire secret set` to supply a fake key to the AppHost. Run `aspire run` and verify that the API reports the key is configured.
+hints:
+  - The second argument to `AddParameter` can mark the parameter as secret. Naming it `payments-key` isn't enough.
+  - Pass the parameter builder to `WithEnvironment`, not a string with the same name.
+  - Set `Parameters:payments-key` in the AppHost's secrets, but read `Payments:ApiKey` in Bazaar.Api.
+docs:
+  - title: External parameters
+    url: https://aspire.dev/fundamentals/external-parameters/
+  - title: aspire secret set
+    url: https://aspire.dev/reference/cli/commands/aspire-secret-set/
+parameters:
+  payments-key: grader-payment-placeholder
+checks:
+  - id: payments-key-is-secret
+    name: The payment key is a secret parameter
+    type: parameter
+    resource: payments-key
+    secret: true
+    hint: "Pass `secret: true` to `AddParameter`."
+  - id: api-gets-payment-key
+    name: The API receives the configured payment key
+    type: env
+    resource: api
+    variable: Payments__ApiKey
+    value: grader-payment-placeholder
+    hint: Pass the parameter to `api` with `WithEnvironment("Payments__ApiKey", ...)`.

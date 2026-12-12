@@ -53,9 +53,19 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         {
             workspace.ChallengeId = challenge.Id;
             workspace.Save();
+            var (added, differing) = Materializer.AddProvidedFiles(challenge, workspace.Root);
+            var provided = new StringBuilder();
+            if (added.Count > 0)
+            {
+                provided.AppendLine($"Added files this challenge provides: {string.Join(", ", added)}.");
+            }
+            if (differing.Count > 0)
+            {
+                provided.AppendLine($"This challenge also provides versions of files you've changed, so they were left alone: {string.Join(", ", differing)}. Compare them with --reset in another folder if something's missing.");
+            }
             return (true, $"""
                 Switched {workspace.Root} to '{challenge.Id}'. Your code is unchanged.
-                To start from this challenge's starter code instead, run: aspire-academy start {challenge.Id} --reset
+                {provided}To start from this challenge's starter code instead, run: aspire-academy start {challenge.Id} --reset
 
                 {Task(challenge)}
                 """);

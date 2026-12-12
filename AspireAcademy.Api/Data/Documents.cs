@@ -25,6 +25,7 @@ public sealed class UserDoc
 
     public Dictionary<string, DateTimeOffset> Lessons { get; set; } = [];
     public Dictionary<string, ChallengeProgress> Challenges { get; set; } = [];
+    public Dictionary<string, DateTimeOffset> Quizzes { get; set; } = [];
     public Dictionary<string, DateTimeOffset> Achievements { get; set; } = [];
 
     [JsonPropertyName("_etag")]

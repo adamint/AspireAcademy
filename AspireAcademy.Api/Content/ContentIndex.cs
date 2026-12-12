@@ -23,6 +23,7 @@ public sealed class ContentIndex
 
     public Dictionary<string, (Track Track, Lesson Lesson)> Lessons { get; } = [];
     public Dictionary<string, Challenge> Challenges { get; } = [];
+    public Dictionary<string, Quiz> Quizzes { get; } = [];
 
     public static ContentIndex Load(string? root = null)
     {
@@ -44,6 +45,10 @@ public sealed class ContentIndex
             foreach (var challenge in track.Challenges)
             {
                 index.Challenges[challenge.Id] = challenge;
+            }
+            if (track.Quiz is { } quiz)
+            {
+                index.Quizzes[quiz.Id] = quiz;
             }
         }
         return index;

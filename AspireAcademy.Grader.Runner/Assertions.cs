@@ -19,6 +19,8 @@ public static class Assertions
                 CheckTypes.Env => await CheckEnvAsync(check, model, executionContext),
                 CheckTypes.HealthCheck => CheckHealthCheck(check, model),
                 CheckTypes.Parameter => CheckParameter(check, model),
+                CheckTypes.Volume => CheckVolume(check, model),
+                CheckTypes.Command => CheckCommand(check, model),
                 _ => $"Unknown check type '{check.Type}'.",
             };
             return Result(check, failure);
@@ -44,6 +46,36 @@ public static class Assertions
             return $"'{c.Resource}' is a {resource.GetType().Name}, expected a {c.Kind} resource.";
         }
         return null;
+    }
+
+    static string? CheckVolume(CheckSpec c, DistributedApplicationModel model)
+    {
+        if (Find(model, c.Resource) is not { } resource)
+        {
+            return $"No resource named '{c.Resource}'. Found: {Names(model)}.";
+        }
+        var volumes = resource.Annotations.OfType<ContainerMountAnnotation>().Where(m => m.Type == ContainerMountType.Volume).ToList();
+        if (volumes.Count == 0)
+        {
+            return $"'{c.Resource}' has no data volume, so its data is gone when the container is recreated.";
+        }
+        if (c.Path is not null && !volumes.Any(v => v.Target == c.Path))
+        {
+            return $"'{c.Resource}' has volumes at {string.Join(", ", volumes.Select(v => v.Target))}, expected one at {c.Path}.";
+        }
+        return null;
+    }
+
+    static string? CheckCommand(CheckSpec c, DistributedApplicationModel model)
+    {
+        if (Find(model, c.Resource) is not { } resource)
+        {
+            return $"No resource named '{c.Resource}'. Found: {Names(model)}.";
+        }
+        var commands = resource.Annotations.OfType<ResourceCommandAnnotation>().Select(a => a.Name).ToList();
+        return commands.Contains(c.Value!, StringComparer.OrdinalIgnoreCase)
+            ? null
+            : $"'{c.Resource}' has no '{c.Value}' command. Its commands: {(commands.Count == 0 ? "none" : string.Join(", ", commands))}.";
     }
 
     static string? CheckRelationship(CheckSpec c, DistributedApplicationModel model, string type)

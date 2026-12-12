@@ -1,0 +1,16 @@
+var builder = WebApplication.CreateBuilder(args);
+
+builder.AddServiceDefaults();
+builder.AddNpgsqlDataSource("postgres");
+builder.Services.AddSingleton<ProductStore>();
+
+var app = builder.Build();
+
+await app.Services.GetRequiredService<ProductStore>().InitializeAsync();
+app.MapDefaultEndpoints();
+
+app.MapGet("/products", (ProductStore store, CancellationToken ct) => store.ListAsync(ct));
+app.MapGet("/products/{id:int}", async (int id, ProductStore store, CancellationToken ct) =>
+    await store.FindAsync(id, ct) is { } product ? Results.Ok(product) : Results.NotFound());
+
+app.Run();

@@ -1,5 +1,5 @@
 # Achievements are awarded by the API from recorded lesson completions and grader results.
-# type: lessons | challenges | track | streak | xp. "count" is the threshold; "track" names a track id.
+# type: lessons | challenges | quizzes | track | streak | xp. "count" is the threshold; "track" names a track id.
 achievements:
   - id: first-lesson
     title: First steps
@@ -25,6 +25,60 @@ achievements:
     icon: "🚀"
     type: track
     track: basics
+  - id: track-integrations
+    title: Stateful
+    description: Finish the Databases, caches and messaging track.
+    icon: "🗄️"
+    type: track
+    track: integrations
+  - id: track-config
+    title: Configured
+    description: Finish the Endpoints, configuration and secrets track.
+    icon: "🔧"
+    type: track
+    track: config
+  - id: track-observability
+    title: Trace detective
+    description: Finish the Debug with the dashboard track.
+    icon: "🔎"
+    type: track
+    track: observability
+  - id: track-testing
+    title: Green build
+    description: Finish the Integration tests track.
+    icon: "🧪"
+    type: track
+    track: testing
+  - id: track-polyglot
+    title: Polyglot
+    description: Finish the JavaScript, Python and TypeScript AppHosts track.
+    icon: "🌐"
+    type: track
+    track: polyglot
+  - id: track-deploy
+    title: Shipped it
+    description: Finish the Deploy, and fix a broken deployment track.
+    icon: "📦"
+    type: track
+    track: deploy
+  - id: track-extending
+    title: Integration author
+    description: Finish the Extend Aspire track.
+    icon: "🛠️"
+    type: track
+    track: extending
+  - id: first-quiz
+    title: Thought it through
+    description: Pass your first quiz.
+    icon: "💡"
+    type: quizzes
+    count: 1
+  - id: twenty-challenges
+    title: Regular
+    description: Pass twenty challenges.
+    icon: "🏅"
+    type: challenges
+    count: 20
   - id: streak-3
     title: Three in a row
     description: Learn something three days in a row.
@@ -37,9 +91,21 @@ achievements:
     icon: "📅"
     type: streak
     count: 7
+  - id: streak-30
+    title: Habit
+    description: Learn something thirty days in a row.
+    icon: "🗓️"
+    type: streak
+    count: 30
   - id: xp-1000
     title: Four digits
     description: Earn 1,000 XP.
     icon: "⭐"
     type: xp
     count: 1000
+  - id: xp-5000
+    title: Aspire regular
+    description: Earn 5,000 XP.
+    icon: "🌟"
+    type: xp
+    count: 5000

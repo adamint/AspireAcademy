@@ -1,0 +1,38 @@
+id: extending-commands-and-events
+title: Clear the inbox from the dashboard
+order: 2
+xp: 125
+summary: Give the local inbox a reset command and log its assigned URL when Aspire allocates it.
+lesson: 02-commands-and-events
+mode: run
+task: |
+  Make it easy to start with an empty inbox when trying the same order email again.
+
+  1. Limit the Mailpit inbox to 50 messages by setting `MP_MAX_MESSAGES` on `mail`.
+  2. Add an HTTP command to `mail`. Name it `clear-inbox`, display it as `Clear inbox`, and give it a confirmation prompt. It should send `DELETE /api/v1/messages` to `mail`'s `http` endpoint.
+  3. Subscribe to `OnResourceEndpointsAllocated` on `mail`. Use the resource logger to log the allocated HTTP URL. Don't send a request in this callback; the endpoint can have an address before Mailpit is ready.
+
+  Run `aspire run` and check the `mail` console logs for the allocated URL. Send a preview email, then choose **Clear inbox** on the `mail` row and confirm. Refresh the inbox to see that the preview is gone.
+hints:
+  - "Call `WithHttpCommand` on the resource whose endpoint it should contact."
+  - "Set `HttpCommandOptions.Method` explicitly. The default is POST."
+  - "Resolve `ResourceLoggerService` from the event's `Services` and call `GetLogger(resource)` to log on the `mail` row."
+docs:
+  - title: Custom HTTP commands
+    url: https://aspire.dev/fundamentals/http-commands/
+  - title: AppHost eventing
+    url: https://aspire.dev/app-host/eventing/
+checks:
+  - id: clear-inbox-command
+    name: mail has a clear-inbox command
+    type: command
+    resource: mail
+    value: clear-inbox
+    hint: Set the commandName to clear-inbox on the mail resource.
+  - id: inbox-retention
+    name: mail keeps at most 50 messages
+    type: env
+    resource: mail
+    variable: MP_MAX_MESSAGES
+    value: "50"
+    hint: Set MP_MAX_MESSAGES on mail with WithEnvironment.

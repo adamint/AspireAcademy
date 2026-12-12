@@ -1,0 +1,36 @@
+id: integrations-keep-data
+title: Keep your catalog between runs
+order: 3
+xp: 100
+summary: Store PostgreSQL data in a volume and inspect the catalog with pgweb.
+lesson: 03-keep-your-data
+mode: run
+task: |
+  Give PostgreSQL a place to keep the data when its container is replaced.
+
+  1. Add a data volume to `postgres`. Put the volume on the server, not on `catalogdb`.
+  2. Add pgweb to `postgres` so you can inspect `catalogdb` in the browser.
+  3. Keep the PostgreSQL container running across AppHost restarts with the persistent container lifetime. This is separate from the data volume.
+
+  Run `aspire run`, open **Manage (pgweb)** on `postgres` in the dashboard, and select the `catalogdb` bookmark. Edit one product's price in SQL. Stop and rerun the AppHost and check that the edited value is still there.
+hints:
+  - "The PostgreSQL hosting package already has `WithDataVolume()` and `WithPgWeb()`. Both go on the `AddPostgres` result."
+  - "`WithLifetime(ContainerLifetime.Persistent)` controls the container process. It doesn't create a volume."
+docs:
+  - title: Persist data with volumes
+    url: https://aspire.dev/fundamentals/persist-data-volumes/
+  - title: Set up PostgreSQL in the AppHost
+    url: https://aspire.dev/integrations/databases/postgres/postgres-host/
+checks:
+  - id: postgres-has-data-volume
+    name: PostgreSQL's data directory is backed by a volume
+    type: volume
+    resource: postgres
+    path: /var/lib/postgresql
+    hint: Call WithDataVolume() on the postgres server to mount the right directory for its image.
+  - id: catalog-admin-ui
+    name: pgweb is available to inspect the database
+    type: resource
+    resource: pgweb
+    kind: pgWebContainer
+    hint: Chain WithPgWeb() onto the postgres server.

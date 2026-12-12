@@ -10,8 +10,6 @@
 
 ## Practice on your machine
 
-> Aspire Academy is being relaunched. The `aspire-academy` tool and the first track ("Add Aspire to an existing app") are here now. The rest is on the way.
-
 `aspire-academy` is a .NET tool that hands out challenges, grades them locally and runs an MCP server so your own AI client can tutor you. Every track works on the same sample app, Bazaar.
 
 ```bash
@@ -25,7 +23,7 @@ aspire-academy check                      # grade it
 aspire-academy hint                       # stuck? one hint at a time
 ```
 
-`check` doesn't look at your code as text. It builds your AppHost, loads it with `Aspire.Hosting.Testing` and checks the real app model: resources, references, endpoints, environment variables and parameters. Some challenges also start the app and check that it's healthy and serving the right pages. The same AppHost always gets the same result.
+`check` doesn't look at your code as text. It builds your AppHost, loads it with `Aspire.Hosting.Testing` and checks the real app model: resources, references, endpoints, environment variables, parameters, volumes and commands. Some challenges also start the app and check that it's healthy and serving the right pages, check the publish model instead of the run model, or run your integration tests. The same AppHost always gets the same result.
 
 To use it with Copilot, Claude Code, Cursor or any other MCP client, add a stdio server that runs `aspire-academy mcp` from your workspace. For example, in `.vscode/mcp.json`:
 
@@ -53,7 +51,8 @@ Challenges you passed before signing in sync the next time you run `login` or `c
 Challenges live in `curriculum/tracks/<track>/challenges/<id>/`:
 
 - `challenge.yaml` has the task, hints, links and checks.
-- `solution/` holds only the files this challenge changes. The starter for a challenge is the track's `app/` plus every earlier challenge's `solution/`.
+- `starter/` (optional) holds files the challenge hands you, like a test project.
+- `solution/` holds only the files this challenge changes. A challenge's starter is the track's `app/` plus every earlier challenge's `starter/` and `solution/`, plus its own `starter/`.
 - `wrong/<name>/` is a deliberately wrong solution layered on top of the solution. It has to build and then fail a real check.
 
 `dotnet run --project AspireAcademy.Tool -- verify` grades every solution and wrong solution. CI runs the same thing through `dotnet test AspireAcademy.Tool.Tests --filter Category=Challenges`. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build at your edits.

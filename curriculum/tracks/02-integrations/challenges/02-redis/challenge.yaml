@@ -1,0 +1,50 @@
+id: integrations-redis
+title: Cache the catalog with Redis
+order: 2
+xp: 150
+summary: Give the API a Redis-backed output cache for the product list.
+lesson: 02-redis
+mode: run
+task: |
+  `GET /products` queries PostgreSQL on each request. Let the API reuse the response for a short time.
+
+  1. Add `Aspire.Hosting.Redis` (17.0.1) to `Bazaar.AppHost` and add a Redis resource named `cache`.
+  2. Give `api` a reference to `cache` and make it wait for `cache`. Keep the database wiring.
+  3. Add `Aspire.StackExchange.Redis.OutputCaching` (17.0.1) to `Bazaar.Api`. Register Redis output caching for `cache`, add the output cache middleware, and opt `GET /products` in. Leave the product-by-ID route uncached.
+
+  Run `aspire run` and open the store twice. In the dashboard, compare the traces for the two `/products` requests. The first request queries PostgreSQL; a cache hit doesn't run the handler.
+hints:
+  - "Redis is a resource in its own right. Use `AddRedis(\"cache\")` and pass the returned resource to both wiring calls."
+  - "`AddRedisOutputCache(\"cache\")` uses the connection name, not a hostname. The reference supplies `ConnectionStrings__cache`."
+  - "Call `UseOutputCache()` on the built API app and chain `CacheOutput()` onto the product list route."
+docs:
+  - title: Set up Redis output caching in the AppHost
+    url: https://aspire.dev/integrations/caching/redis-output/redis-output-host/
+  - title: Connect to Redis output caching
+    url: https://aspire.dev/integrations/caching/redis-output/redis-output-connect/
+checks:
+  - id: redis-cache
+    name: cache is a Redis resource
+    type: resource
+    resource: cache
+    kind: redis
+    hint: Add a Redis resource with AddRedis("cache").
+  - id: api-references-cache
+    name: api references cache
+    type: reference
+    from: api
+    to: cache
+    hint: Call WithReference(cache) on api.
+  - id: api-waits-for-cache
+    name: api waits for cache
+    type: waitsFor
+    from: api
+    to: cache
+    hint: Call WaitFor(cache) on api.
+  - id: api-gets-cache-connection
+    name: api receives the cache connection string
+    type: env
+    resource: api
+    variable: ConnectionStrings__cache
+    contains: "{cache.connectionString}"
+    hint: Make sure the reference uses cache as its connection name.

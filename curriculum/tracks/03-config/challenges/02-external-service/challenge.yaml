@@ -1,0 +1,40 @@
+id: config-external-service
+title: Reference the shipping partner
+order: 2
+xp: 150
+summary: Give Bazaar a shipping-quote client that resolves a partner URL through Aspire service discovery.
+lesson: 02-external-service
+mode: run
+task: |
+  1. In AppHost.cs, model `shipping` as an external service. Read its base URL from the AppHost configuration key `Shipping:Url`, and fall back to `https://shipping.example/` when no value is set.
+  2. Add a reference from `api` to `shipping`. Don't add a project, container or wait for the partner.
+  3. In Bazaar.Api, register an HTTP client named `shipping` that resolves the logical service name. Map `GET /shipping/quote` to fetch the partner's `quote.json` and return the quote.
+  4. Follow the lesson's local partner example, run `aspire run`, and call `/shipping/quote` on the API.
+hints:
+  - Declare the partner with `AddExternalService`. `WithReference` passes its URI only to the projects that need it.
+  - Bazaar's API already calls `AddServiceDefaults()`. A client from `AddHttpClient` can resolve a logical address such as `https+http://shipping/`.
+  - Look for `services__shipping__https__0` on `api` in the dashboard, or `services__shipping__http__0` if you're using the local fixture.
+docs:
+  - title: External service API
+    url: https://aspire.dev/reference/api/csharp/aspire.hosting/externalservicebuilderextensions/methods/#addexternalservice
+  - title: Service discovery
+    url: https://aspire.dev/fundamentals/service-discovery/
+checks:
+  - id: shipping-external-resource
+    name: Shipping is an external service
+    type: resource
+    resource: shipping
+    kind: externalService
+    hint: Declare `shipping` with `AddExternalService`, not `AddContainer`.
+  - id: api-references-shipping
+    name: The API references the shipping partner
+    type: reference
+    from: api
+    to: shipping
+    hint: Call `WithReference(shipping)` on `api`.
+  - id: api-discovers-shipping
+    name: The API gets the shipping URL through service discovery
+    type: env
+    resource: api
+    variable: services__shipping__https__0
+    hint: Let the AppHost reference inject the shipping URL instead of configuring it in Bazaar.Api.

@@ -1,0 +1,36 @@
+id: deploy-quiz
+title: Deploy check-in
+xp: 50
+questions:
+  - prompt: What's the difference between `aspire publish` and `aspire deploy` for a Docker Compose target?
+    options:
+      - Publish writes artifacts like `docker-compose.yaml` and a `.env` template. Deploy also builds images and starts the stack
+      - Publish only works for Azure
+      - There isn't one
+      - Deploy needs a publish first
+    answer: 0
+    explanation: Publish stops at artifacts. Deploy resolves configuration, builds images and runs the stack, and doesn't need a previous publish.
+  - prompt: Why shouldn't you put a parameter declaration inside `if (builder.ExecutionContext.IsRunMode)`?
+    options:
+      - The publisher never sees the parameter, so the published artifacts won't ask for it
+      - It makes the value public
+      - Parameters are ignored in run mode
+      - It won't compile
+    answer: 0
+    explanation: The declaration is how publish knows the input exists. Where the value comes from is a separate decision.
+  - prompt: The worker runs fine under `aspire run`, but in Compose it has no `ConnectionStrings__messaging`. It has `.WaitFor(rabbit)`. What's missing?
+    options:
+      - A longer wait
+      - A published RabbitMQ port
+      - A `.WithReference(rabbit)` that applies in publish mode too
+      - "`localhost` in the connection string"
+    answer: 2
+    explanation: A wait only orders startup. The reference supplies the connection, and it has to exist in the publish model, not only in a run-mode branch.
+  - prompt: You filled in the generated `.env` with real passwords. What should you do with it?
+    options:
+      - Move it into appsettings.json
+      - Keep it out of source control and supply values from the environment's secret store
+      - "Nothing, `secret: true` already encrypted it"
+      - Commit it so the next deploy has it
+    answer: 1
+    explanation: "The `.env` file is plain text. `secret: true` marks values as sensitive but doesn't encrypt files you fill in."

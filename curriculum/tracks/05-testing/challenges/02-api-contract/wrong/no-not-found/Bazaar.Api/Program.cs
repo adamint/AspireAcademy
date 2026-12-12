@@ -1,0 +1,21 @@
+var builder = WebApplication.CreateBuilder(args);
+
+builder.AddServiceDefaults();
+builder.AddNpgsqlDataSource("catalogdb");
+builder.AddRedisOutputCache("cache");
+builder.AddRabbitMQClient("messaging");
+builder.Services.AddSingleton<ProductStore>();
+
+var app = builder.Build();
+
+await app.Services.GetRequiredService<ProductStore>().InitializeAsync();
+app.UseOutputCache();
+app.MapDefaultEndpoints();
+app.MapOrderEndpoints();
+
+app.MapGet("/products", (ProductStore store, CancellationToken ct) => store.ListAsync(ct))
+    .CacheOutput();
+app.MapGet("/products/{id:int}", async (int id, ProductStore store, CancellationToken ct) =>
+    Results.Ok(await store.FindAsync(id, ct)));
+
+app.Run();

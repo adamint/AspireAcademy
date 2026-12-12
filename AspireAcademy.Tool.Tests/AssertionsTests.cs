@@ -1,22 +1,28 @@
+extern alias tool;
+
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using AspireAcademy.Grader.Runner;
+using tool::AspireAcademy.Tool.Grading;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AspireAcademy.Tool.Tests;
 
 public class AssertionsTests
 {
-    static async Task<List<CheckResult>> Evaluate(Action<IDistributedApplicationTestingBuilder> configure, params CheckSpec[] checks)
+    static Task<List<CheckResult>> Evaluate(Action<IDistributedApplicationTestingBuilder> configure, params CheckSpec[] checks) =>
+        Evaluate(CheckModes.Run, configure, checks);
+
+    static async Task<List<CheckResult>> Evaluate(string mode, Action<IDistributedApplicationTestingBuilder> configure, params CheckSpec[] checks)
     {
-        var builder = DistributedApplicationTestingBuilder.Create([], (options, _) =>
+        var builder = DistributedApplicationTestingBuilder.Create(CheckRunner.ArgsFor(new CheckRequest { Mode = mode }), (options, _) =>
         {
             options.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name;
             options.DisableDashboard = true;
         });
         configure(builder);
-        return await CheckRunner.EvaluateAsync(builder, new CheckRequest { Checks = [.. checks] });
+        return await CheckRunner.EvaluateAsync(builder, new CheckRequest { Checks = [.. checks], Mode = mode });
     }
 
     static void Shop(IDistributedApplicationTestingBuilder b)
@@ -67,6 +73,46 @@ public class AssertionsTests
         Assert.Contains("ContainerResource", results[1].Message);
         Assert.Contains("not a parameter", results[6].Message);
     }
+
+    [Fact]
+    public async Task VolumeAndCommandChecks()
+    {
+        CheckSpec[] checks =
+        [
+            new() { Id = "volume", Type = "volume", Resource = "cache" },
+            new() { Id = "command", Type = "command", Resource = "cache", Value = "flush" },
+        ];
+        var passing = await Evaluate(b => b.AddRedis("cache").WithDataVolume()
+            .WithCommand("flush", "Flush cache", _ => Task.FromResult(CommandResults.Success())), checks);
+        Assert.All(passing, r => Assert.True(r.Passed, $"{r.Id}: {r.Message}"));
+
+        var failing = await Evaluate(b => b.AddRedis("cache"), checks);
+        Assert.All(failing, r => Assert.False(r.Passed, r.Id));
+        Assert.Contains("no data volume", failing[0].Message);
+        Assert.Contains("no 'flush' command", failing[1].Message);
+    }
+
+    [Fact]
+    public async Task PublishModeSeesThePublishModel()
+    {
+        static void App(IDistributedApplicationTestingBuilder b)
+        {
+            if (b.ExecutionContext.IsPublishMode)
+            {
+                b.AddParameter("prod-only");
+            }
+        }
+        var check = new CheckSpec { Id = "p", Type = "resource", Resource = "prod-only" };
+        Assert.True((await Evaluate(CheckModes.Publish, App, check)).Single().Passed);
+        Assert.False((await Evaluate(CheckModes.Run, App, check)).Single().Passed);
+    }
+
+    [Theory]
+    [InlineData("Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3, Duration: 2 s - Bazaar.Tests.dll (net10.0)", 0, 3)]
+    [InlineData("Failed!  - Failed:     1, Passed:     2, Skipped:     0, Total:     3", 1, 2)]
+    [InlineData("Build FAILED.", 0, 0)]
+    public void ParsesTestSummaries(string output, int failed, int passed) =>
+        Assert.Equal((failed, passed), TestCheck.ParseSummary(output));
 
     [Fact]
     public async Task UnknownTypeFails()

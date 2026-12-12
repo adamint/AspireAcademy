@@ -1,0 +1,30 @@
+id: testing-api-contract
+title: Test the product API contract
+order: 2
+xp: 125
+summary: Verify the product list and the response to a missing product ID against the running API.
+lesson: 02-api-contract
+mode: run
+task: |
+  Add two facts to the test class from the previous challenge. Keep the storefront test and reuse its fixture so these facts don't start separate AppHosts.
+
+  1. Wait for `api` to become healthy and use `CreateHttpClient("api")` rather than calling through the storefront.
+  2. GET `/products` and assert the JSON list includes product ID `1` with name `Walnut desk organizer`.
+  3. GET `/products/999999` and assert the exact response is `404 Not Found`. Leave the API's existing behavior intact.
+
+  With `aspire run`, find the API endpoint in the dashboard and try both requests. Stop that run before running `dotnet test Bazaar.Tests`.
+hints:
+  - "`GetFromJsonAsync<Product[]>` lets you assert fields on a test-side record instead of comparing raw JSON."
+  - "Use `GetAsync` for the missing product so you can inspect the status without treating the expected 404 as an exception."
+docs:
+  - title: Access resources in tests
+    url: https://aspire.dev/testing/accessing-resources/
+  - title: Manage the AppHost in tests
+    url: https://aspire.dev/testing/manage-app-host/
+checks:
+  - id: product-api-tests
+    name: The Bazaar suite passes with at least two tests
+    type: tests
+    path: Bazaar.Tests
+    minTests: 2
+    hint: Keep the first fact and add separate facts for the JSON list and the exact 404 status.

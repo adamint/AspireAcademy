@@ -1,0 +1,80 @@
+name: Aspire drift check
+
+# Rebuilds every challenge against the latest stable Aspire. If a new release breaks a starter,
+# solution or check, this opens (or updates) an issue so the curriculum gets fixed before learners hit it.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Aspire version to test (defaults to the latest stable on nuget.org)
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [basics, integrations, config, observability, testing, polyglot, deploy, extending]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Find the latest stable Aspire
+        id: aspire
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version="$REQUESTED"
+          if [ -z "$version" ]; then
+            version=$(curl -fsSL https://api.nuget.org/v3-flatcontainer/aspire.hosting.apphost/index.json \
+              | jq -r '[.versions[] | select(test("-") | not)] | last')
+          fi
+          echo "Testing challenges against Aspire $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Trust the dev certificate
+        run: dotnet dev-certs https --trust || true
+
+      - name: Verify every challenge
+        env:
+          ASPIRE_ACADEMY_ASPIRE_VERSION: ${{ steps.aspire.outputs.version }}
+          ASPIRE_ACADEMY_TRACK: ${{ matrix.track }}
+        run: |
+          set -o pipefail
+          dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges' --logger 'console;verbosity=normal' 2>&1 | tee verify.log
+
+      - name: Open or update an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.aspire.outputs.version }}
+        run: |
+          title="${{ matrix.track }} challenges fail on Aspire $VERSION"
+          {
+            echo
+            echo "The weekly drift check verified every challenge against Aspire $VERSION and some didn't grade as expected."
+            echo
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo
+            echo '```'
+            grep -E 'expected (pass|fail)|\[FAIL\]|error' verify.log | head -60 || true
+            echo '```'
+          } > body.md
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md
+          fi

@@ -1,0 +1,57 @@
+id: extending-custom-resource
+title: Add a Mailpit resource
+order: 1
+xp: 150
+summary: Give Bazaar a local SMTP inbox and let the AppHost tell the API where to find it.
+lesson: 01-custom-resource
+mode: run
+task: |
+  Bazaar has a development-only endpoint for previewing an order email. Connect it to Mailpit so you can see the message without delivering real mail.
+
+  1. In `Bazaar.AppHost`, create `MailPitResource`, a `ContainerResource` that implements `IResourceWithConnectionString`. Build its SMTP URI (`smtp://host:port`) from the named `smtp` endpoint.
+  2. Write an `AddMailPit` extension method that registers the resource with `axllent/mailpit:v1.27.4`. Add an `smtp` endpoint with container target port `1025` and an HTTP endpoint named `http` with container target port `8025`. Let Aspire pick the host ports.
+  3. In `AppHost.cs`, add the resource as `mail` and use `WithReference` on `api`. Keep Mailpit and its reference in run mode, so neither ships with Bazaar. The supplied preview endpoint reads `ConnectionStrings:mail`.
+
+  Run `aspire run`. Copy the API's HTTP URL from the dashboard and POST to `/dev/preview-order-email`. Then open the `mail` HTTP link and look for `Bazaar order preview`.
+hints:
+  - "Start with `AddResource` and `WithImage` rather than `AddContainer`, which gives you a plain container type."
+  - "Pass the SMTP endpoint's host and port properties to `ReferenceExpression.Create`. Don't use the container's target port as the host port."
+  - "Check `builder.ExecutionContext.IsRunMode` after defining `api`, then add Mailpit and attach the reference inside that branch."
+docs:
+  - title: Build custom Aspire resources
+    url: https://aspire.dev/extensibility/custom-resources/
+checks:
+  - id: mailpit-resource
+    name: mail is a custom MailPit resource
+    type: resource
+    resource: mail
+    kind: mailPit
+    hint: Register an instance of MailPitResource as mail.
+  - id: smtp-endpoint
+    name: mail has a named SMTP endpoint targeting port 1025
+    type: endpoint
+    resource: mail
+    endpoint: smtp
+    targetPort: 1025
+    hint: Add a named smtp endpoint targeting the SMTP port inside the image.
+  - id: inbox-endpoint
+    name: mail has a named HTTP endpoint targeting port 8025
+    type: endpoint
+    resource: mail
+    endpoint: http
+    scheme: http
+    targetPort: 8025
+    hint: Add the inbox endpoint with WithHttpEndpoint.
+  - id: api-references-mail
+    name: api references mail
+    type: reference
+    from: api
+    to: mail
+    hint: Call WithReference on api with the mail resource.
+  - id: smtp-connection-string
+    name: api receives the mail resource's connection string
+    type: env
+    resource: api
+    variable: ConnectionStrings__mail
+    contains: "{mail.connectionString}"
+    hint: Implement IResourceWithConnectionString so WithReference injects the SMTP URI.

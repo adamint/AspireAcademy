@@ -1,7 +1,43 @@
 # Tracks in learning order. Every track builds on the same Bazaar app.
+# A track's app/ folder is where it starts. Track 2 starts where track 1 ends, and tracks 3-8 start where track 2 ends.
 tracks:
   - id: basics
     order: 1
     title: Add Aspire to an existing app
     summary: Take Bazaar, a plain two-service .NET app, and turn it into an Aspire app with an AppHost, ServiceDefaults, service discovery and parameters.
     folder: 01-basics
+  - id: integrations
+    order: 2
+    title: Databases, caches and messaging
+    summary: Give Bazaar a Postgres catalog, a Redis cache and a RabbitMQ queue, and keep the data around between runs.
+    folder: 02-integrations
+  - id: config
+    order: 3
+    title: Endpoints, configuration and secrets
+    summary: Control ports and endpoints, connect to services Aspire doesn't run, and keep secrets out of your repo.
+    folder: 03-config
+  - id: observability
+    order: 4
+    title: Debug with the dashboard
+    summary: Use logs, traces and metrics to find real bugs in Bazaar, and add your own telemetry and dashboard commands.
+    folder: 04-observability
+  - id: testing
+    order: 5
+    title: Integration tests
+    summary: Write tests that start the whole app with Aspire.Hosting.Testing and check it from the outside.
+    folder: 05-testing
+  - id: polyglot
+    order: 6
+    title: JavaScript, Python and TypeScript AppHosts
+    summary: Add a Vite front end and a Python service to Bazaar, and see the same AppHost written in TypeScript.
+    folder: 06-polyglot
+  - id: deploy
+    order: 7
+    title: Deploy, and fix a broken deployment
+    summary: Get Bazaar ready for aspire deploy, model what changes in production, and fix the mistakes that break deployments.
+    folder: 07-deploy
+  - id: extending
+    order: 8
+    title: Extend Aspire
+    summary: Write your own resource, integration and dashboard commands, the way the built-in integrations do.
+    folder: 08-extending

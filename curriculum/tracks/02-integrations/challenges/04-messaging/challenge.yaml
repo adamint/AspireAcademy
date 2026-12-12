@@ -1,0 +1,63 @@
+id: integrations-messaging
+title: Send orders to a worker
+order: 4
+xp: 175
+summary: Connect the API and a background worker to a RabbitMQ broker.
+lesson: 04-messaging
+mode: run
+task: |
+  Send an order message from the API to a worker instead of doing the work in the HTTP request.
+
+  This starter includes `Bazaar.Worker`, `Bazaar.Api/OrderEndpoints.cs`, and both client package references. If you're continuing in an existing workspace, `aspire-academy start integrations-messaging --reset` loads those files and the earlier reference solutions. Save any local changes you want to keep first.
+
+  1. Add `Aspire.Hosting.RabbitMQ` (17.0.1) to `Bazaar.AppHost` and add a RabbitMQ server named `messaging`.
+  2. Add `Bazaar.Worker` to the AppHost as a project resource named `worker`. Give `api` and `worker` a reference to `messaging` and make both wait for it.
+  3. In `Bazaar.Api/Program.cs`, register the RabbitMQ client for `messaging` and call `app.MapOrderEndpoints()`. The worker's client is already registered.
+
+  Run `aspire run`. POST `{"productId":5,"quantity":1}` as JSON to `/orders` on the API. Look for a `202 Accepted` response and the matching order ID in the worker's logs.
+hints:
+  - "Call `AddDotnetProject` with a path relative to the AppHost: `../Bazaar.Worker/Bazaar.Worker.csproj`."
+  - "A wait doesn't inject a connection string. Both projects need `WithReference` as well as `WaitFor`."
+  - "`builder.AddRabbitMQClient(\"messaging\")` registers the connection the provided API endpoint uses."
+docs:
+  - title: Set up RabbitMQ in the AppHost
+    url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
+  - title: Connect to RabbitMQ
+    url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-connect/
+checks:
+  - id: messaging-broker
+    name: messaging is a RabbitMQ server
+    type: resource
+    resource: messaging
+    kind: rabbitMQServer
+    hint: Add a RabbitMQ server resource named messaging.
+  - id: worker-project
+    name: worker is a project resource
+    type: resource
+    resource: worker
+    kind: project
+    hint: Add Bazaar.Worker to the AppHost with AddDotnetProject.
+  - id: api-references-messaging
+    name: api references messaging
+    type: reference
+    from: api
+    to: messaging
+    hint: Call WithReference(messaging) on api.
+  - id: worker-references-messaging
+    name: worker references messaging
+    type: reference
+    from: worker
+    to: messaging
+    hint: Call WithReference(messaging) on worker.
+  - id: api-waits-for-messaging
+    name: api waits for messaging
+    type: waitsFor
+    from: api
+    to: messaging
+    hint: Call WaitFor(messaging) on api.
+  - id: worker-waits-for-messaging
+    name: worker waits for messaging
+    type: waitsFor
+    from: worker
+    to: messaging
+    hint: Call WaitFor(messaging) on worker.

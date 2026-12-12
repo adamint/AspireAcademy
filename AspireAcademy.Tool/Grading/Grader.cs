@@ -132,7 +132,12 @@ public static partial class ChallengeGrader
         }
         results.Add(new CheckResult("builds", "The app builds", true, null, null));
 
-        var request = new CheckRequest { Checks = challenge.Checks, Parameters = challenge.Parameters };
+        var request = new CheckRequest
+        {
+            Checks = [.. challenge.Checks.Where(c => c.Type != CheckTypes.Tests)],
+            Parameters = challenge.Parameters,
+            Mode = challenge.Mode,
+        };
         var requestPath = Path.Combine(checkDir, "request.json");
         var resultsPath = Path.Combine(checkDir, "results.json");
         File.Delete(resultsPath);
@@ -148,6 +153,12 @@ public static partial class ChallengeGrader
         }
 
         results.AddRange(JsonSerializer.Deserialize<List<CheckResult>>(await File.ReadAllTextAsync(resultsPath, ct), RunnerJson.Options) ?? []);
+
+        foreach (var check in challenge.Checks.Where(c => c.Type == CheckTypes.Tests))
+        {
+            progress?.Invoke($"Running your tests ({check.Path})...");
+            results.Add(await TestCheck.RunAsync(check, root, ct));
+        }
         return new GradeReport(challenge.Id, results);
     }
 
@@ -221,7 +232,7 @@ public static partial class ChallengeGrader
     [GeneratedRegex(@"\s*\[[^\]]+\.csproj\]$")]
     private static partial Regex BuildErrorProjectSuffix();
 
-    static async Task<(int ExitCode, string Output)> RunDotnetAsync(string workingDirectory, string[] args, TimeSpan timeout, CancellationToken ct)
+    internal static async Task<(int ExitCode, string Output)> RunDotnetAsync(string workingDirectory, string[] args, TimeSpan timeout, CancellationToken ct)
     {
         var psi = new ProcessStartInfo("dotnet")
         {

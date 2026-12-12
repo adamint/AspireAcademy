@@ -15,10 +15,9 @@ public static class CheckRunner
         var request = JsonSerializer.Deserialize<CheckRequest>(await File.ReadAllTextAsync(requestPath), RunnerJson.Options)
             ?? throw new InvalidOperationException("Empty check request.");
 
-        var args = request.Parameters.Select(p => $"Parameters:{p.Key}={p.Value}").ToArray();
         var builder = await DistributedApplicationTestingBuilder.CreateAsync(
             appHostEntryPoint,
-            args,
+            ArgsFor(request),
             (options, _) => options.DisableDashboard = true,
             CancellationToken.None);
         builder.Services.AddLogging(logging => logging.ClearProviders());
@@ -26,6 +25,16 @@ public static class CheckRunner
         var results = await EvaluateAsync(builder, request);
         await File.WriteAllTextAsync(resultsPath, JsonSerializer.Serialize(results, RunnerJson.Options));
         return 0;
+    }
+
+    public static string[] ArgsFor(CheckRequest request)
+    {
+        var args = request.Parameters.Select(p => $"Parameters:{p.Key}={p.Value}").ToList();
+        if (request.Mode == CheckModes.Publish)
+        {
+            args.AddRange(["--operation", "publish"]);
+        }
+        return [.. args];
     }
 
     public static async Task<List<CheckResult>> EvaluateAsync(IDistributedApplicationTestingBuilder builder, CheckRequest request)
@@ -41,6 +50,11 @@ public static class CheckRunner
         }
 
         var runtimeChecks = request.Checks.Where(c => c.IsRuntime).ToList();
+        if (runtimeChecks.Count > 0 && request.Mode == CheckModes.Publish)
+        {
+            results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, "Runtime checks can't run in publish mode.")));
+            return results;
+        }
         if (runtimeChecks.Count == 0)
         {
             return results;

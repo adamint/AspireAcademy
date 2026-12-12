@@ -25,9 +25,15 @@ jobs:
         run: dotnet pack AspireAcademy.Tool -o artifacts
 
   challenges:
-    name: Challenges (solutions pass, wrong solutions fail)
+    name: Challenges, ${{ matrix.track }} (solutions pass, wrong solutions fail)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [basics, integrations, config, observability, testing, polyglot, deploy, extending]
+    env:
+      ASPIRE_ACADEMY_TRACK: ${{ matrix.track }}
     steps:
       - uses: actions/checkout@v4
 

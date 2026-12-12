@@ -1,0 +1,45 @@
+id: config-endpoints
+title: Give Bazaar predictable endpoints
+order: 1
+xp: 125
+summary: Pin the API's local HTTP port, add a named endpoint, and expose the web app over HTTPS.
+lesson: 01-endpoints
+mode: run
+task: |
+  1. In AppHost.cs, set the existing `api` endpoint named `http` to port `5310`. Change the proxy port, not the target port.
+  2. Add a separate HTTP endpoint named `diagnostics` to `api`. Keep both API endpoints internal.
+  3. In Bazaar.Web's active launch profile, add `https://localhost:7200` alongside the existing HTTP URL. Keep the web app's external endpoint setting in the AppHost.
+  4. Run `aspire run`. In the dashboard, check the API URLs and open the HTTPS URL on `web`.
+hints:
+  - The HTTP endpoint already exists because the API launch profile declares it. Modify it instead of adding another endpoint named `http`.
+  - Use `WithEndpoint` to change an existing annotation and `WithHttpEndpoint` to create a named endpoint.
+  - A launch profile accepts multiple URLs separated by semicolons. `WithExternalHttpEndpoints()` marks the HTTP and HTTPS endpoints already on `web`.
+docs:
+  - title: Inner-loop networking
+    url: https://aspire.dev/fundamentals/networking-overview/
+checks:
+  - id: api-fixed-http-port
+    name: The API has an internal HTTP endpoint on port 5310
+    type: endpoint
+    resource: api
+    endpoint: http
+    scheme: http
+    port: 5310
+    external: false
+    hint: Set the port on the existing `http` endpoint on `api`.
+  - id: api-named-diagnostics
+    name: The API has a named internal diagnostics endpoint
+    type: endpoint
+    resource: api
+    endpoint: diagnostics
+    scheme: http
+    external: false
+    hint: Add an HTTP endpoint to `api` with `name` set to `diagnostics`.
+  - id: web-external-https
+    name: The web app has an external HTTPS endpoint
+    type: endpoint
+    resource: web
+    endpoint: https
+    scheme: https
+    external: true
+    hint: Add HTTPS to the active web launch profile and keep `WithExternalHttpEndpoints()` on `web`.

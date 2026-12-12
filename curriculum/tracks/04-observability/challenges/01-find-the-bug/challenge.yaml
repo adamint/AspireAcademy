@@ -1,0 +1,28 @@
+id: observability-find-the-bug
+title: Find the broken catalog request
+order: 1
+xp: 150
+summary: Follow a failed request from the storefront to the catalog API and fix it at the source.
+lesson: 01-find-the-bug
+mode: run
+task: |
+  1. Run `aspire run` and open the `web` URL. The storefront says the catalog is unavailable even though the services start successfully.
+  2. In Traces, follow the storefront request to `api`. Use the correlated structured log to confirm the request path and status.
+  3. Fix the catalog request in `Bazaar.Web` without changing the API contract or hiding the error. Restart and reload the storefront; the seeded products should be back.
+hints:
+  - The outer web request and the outgoing HTTP request do not have to fail with the same status.
+  - The structured warning includes the path `web` asked for and the status `api` returned.
+  - Compare the outgoing request path with the product-list route in `Bazaar.Api/Program.cs`.
+docs:
+  - title: Explore the Aspire dashboard
+    url: https://aspire.dev/dashboard/explore/
+  - title: OpenTelemetry and distributed tracing
+    url: https://aspire.dev/fundamentals/telemetry/
+checks:
+  - id: storefront-shows-catalog
+    name: The storefront responds successfully and shows the seeded catalog
+    type: http
+    resource: web
+    path: /
+    contains: Walnut desk organizer
+    hint: Load the storefront and check that it displays real product data, not an empty list or a fallback page.

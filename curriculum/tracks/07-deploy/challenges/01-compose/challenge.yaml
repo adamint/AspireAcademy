@@ -1,0 +1,48 @@
+id: deploy-compose
+title: Publish Bazaar for Docker Compose
+order: 1
+xp: 100
+summary: Add a Docker Compose target and keep the storefront reachable from outside the Compose network.
+lesson: 01-compose
+mode: publish
+task: |
+  Bazaar runs locally. Give Aspire a target so it can generate a Compose file from the same AppHost.
+
+  1. Add `Aspire.Hosting.Docker` version `17.0.1` to `Bazaar.AppHost`.
+  2. Add a Docker Compose environment named `compose`. Make sure it exists in the publish model.
+  3. Keep the `web` HTTP endpoint external. Leave `api` internal.
+  4. Run `aspire publish -o ./compose-preview` and inspect `compose-preview/docker-compose.yaml`. Look for the `web` service's published port.
+
+  Run `aspire run` to confirm the same AppHost still opens the storefront from the dashboard. No deployment is needed.
+hints:
+  - "A deployment target is a resource in the AppHost, not a flag on `aspire publish`."
+  - "The Docker integration provides `AddDockerComposeEnvironment`. Don't put the environment inside an `IsRunMode` branch."
+  - "`WithExternalHttpEndpoints()` is already on `web` in the starter. Keep it there."
+docs:
+  - title: Deploy to Docker Compose
+    url: https://aspire.dev/deployment/docker-compose/
+  - title: Aspire deployment overview
+    url: https://aspire.dev/deployment/overview/
+checks:
+  - id: compose-target
+    name: The publish model contains a Docker Compose environment named compose
+    type: resource
+    resource: compose
+    kind: dockerComposeEnvironment
+    hint: Add a Docker Compose environment named compose outside any run-only condition.
+  - id: storefront-external
+    name: The storefront's HTTP endpoint is external in the publish model
+    type: endpoint
+    resource: web
+    endpoint: http
+    scheme: http
+    external: true
+    hint: Keep .WithExternalHttpEndpoints() on the web resource.
+  - id: api-internal
+    name: The API's HTTP endpoint remains internal in the publish model
+    type: endpoint
+    resource: api
+    endpoint: http
+    scheme: http
+    external: false
+    hint: Mark web as external, not api.

@@ -1,0 +1,34 @@
+id: observability-custom-telemetry
+title: Measure accepted orders
+order: 2
+xp: 175
+summary: Add an order span and a counter to see what happens inside the API.
+lesson: 02-custom-telemetry
+mode: run
+task: |
+  1. In the supplied `OrderTelemetry` helper, create an activity source and a meter named `Bazaar.Orders`. Have `StartPublish` start a span named `orders.publish`, and have `RecordAccepted` increment `orders_placed` by one.
+  2. Call the helper from `OrderEndpoints`. Start the span before publishing to RabbitMQ and record the accepted order only after the publish succeeds.
+  3. In `Bazaar.ServiceDefaults`, subscribe to `Bazaar.Orders` for both tracing and metrics.
+  4. Run `aspire run`, place an order, and look for the span in Traces and the counter in Metrics.
+hints:
+  - Keep one ActivitySource, Meter and Counter for the lifetime of the process, not one per request.
+  - Record one accepted order after `BasicPublishAsync` completes, regardless of quantity.
+  - Register the source using `AddSource` and the meter using `AddMeter`. Match the name exactly in both places.
+docs:
+  - title: C# Service Defaults
+    url: https://aspire.dev/fundamentals/service-defaults/
+  - title: OpenTelemetry and distributed tracing
+    url: https://aspire.dev/fundamentals/telemetry/
+checks:
+  - id: api-resource
+    name: The API remains an Aspire project resource
+    type: resource
+    resource: api
+    kind: project
+    hint: Keep the API project in the AppHost.
+  - id: orders-telemetry-export
+    name: OpenTelemetry collects the custom order span and counter
+    type: tests
+    path: Bazaar.Telemetry.Tests/Bazaar.Telemetry.Tests.csproj
+    minTests: 2
+    hint: Run the supplied tests and check that ServiceDefaults subscribes to both the activity source and the meter.

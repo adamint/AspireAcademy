@@ -1,0 +1,50 @@
+id: config-connection-string
+title: Connect to an existing reporting database
+order: 4
+xp: 150
+summary: Reference a reporting database managed outside Bazaar while leaving the local catalog database in place.
+lesson: 04-connection-string
+mode: run
+task: |
+  1. Declare a secret parameter named `reporting-dsn` for an existing PostgreSQL connection string.
+  2. Model `reporting` with the expression overload of `AddConnectionString`, using the parameter as the whole connection string.
+  3. Reference `reporting` from `api`. Keep the existing `catalogdb` reference. Don't start a new database or add a wait for `reporting`.
+  4. In development only, add `GET /reporting/database` in Bazaar.Api. Connect using `GetConnectionString("reporting")` and read `current_database()` on request, not at startup.
+  5. If you have a test database, supply its connection string with `aspire secret set`, run `aspire run`, and call the new route. Otherwise run the model check without a live reporting database.
+hints:
+  - Wrap the secret parameter in `ReferenceExpression.Create` and pass the resulting expression to `AddConnectionString`.
+  - Call `WithReference` on `api` to create `ConnectionStrings__reporting`; don't set that variable with `WithEnvironment`.
+  - Bazaar.Api already has Npgsql. Open a separate connection for the reporting query rather than replacing the catalog data source.
+docs:
+  - title: External parameters and connection strings
+    url: https://aspire.dev/fundamentals/external-parameters/
+  - title: AddConnectionString expression overload
+    url: https://aspire.dev/reference/api/csharp/aspire.hosting/connectionstringbuilderextensions/methods/#addconnectionstring
+parameters:
+  payments-key: grader-payment-placeholder
+  reporting-dsn: Host=reporting.example;Database=reports
+checks:
+  - id: reporting-is-connection-string
+    name: Reporting is a connection string resource
+    type: resource
+    resource: reporting
+    kind: connectionString
+    hint: Use the expression overload of `AddConnectionString` to create `reporting`.
+  - id: reporting-dsn-is-secret
+    name: The external connection string input is secret
+    type: parameter
+    resource: reporting-dsn
+    secret: true
+    hint: Declare `reporting-dsn` with `AddParameter` and `secret` set to true.
+  - id: api-references-reporting
+    name: The API references the reporting connection string
+    type: reference
+    from: api
+    to: reporting
+    hint: Use `WithReference(reporting)` on `api` instead of setting the environment variable by hand.
+  - id: api-gets-reporting-connection-string
+    name: The API receives the reporting connection string
+    type: env
+    resource: api
+    variable: ConnectionStrings__reporting
+    hint: Reference the connection string resource on `api` so Aspire supplies `ConnectionStrings__reporting`.

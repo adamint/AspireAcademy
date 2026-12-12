@@ -2,7 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import catppuccin from '@catppuccin/starlight';
-import { lessonSlug, tracks } from './src/lib/curriculum';
+import { lessonSlug, quizPath, tracks } from './src/lib/curriculum';
 
 export default defineConfig({
   site: 'https://learnaspire.dev',
@@ -35,7 +35,10 @@ export default defineConfig({
           .filter((track) => track.lessons.length > 0)
           .map((track) => ({
             label: `${track.order}. ${track.title}`,
-            items: track.lessons.map((lesson) => lessonSlug(track.id, lesson)),
+            items: [
+              ...track.lessons.map((lesson) => lessonSlug(track.id, lesson)),
+              ...(track.quiz ? [{ label: 'Quiz', link: quizPath(track.id) }] : []),
+            ],
           })),
       ],
     }),

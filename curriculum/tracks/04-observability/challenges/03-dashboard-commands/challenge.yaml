@@ -1,0 +1,28 @@
+id: observability-dashboard-commands
+title: Clear the catalog cache from the dashboard
+order: 3
+xp: 150
+summary: Give the catalog API a local cache command and a dashboard link to inspect the live response.
+lesson: 03-dashboard-commands
+mode: run
+task: |
+  1. Tag the API's `/products` output cache policy with `catalog`. In Development, map `POST /admin/catalog/clear-cache` to evict that tag and return `204 No Content`. Do not delete products from PostgreSQL.
+  2. In AppHost run mode, add a `clear-catalog-cache` resource command to `api`. Have it POST to the admin path using the allocated `http` endpoint. Report success only if the API accepts the request.
+  3. Label an `api` dashboard URL `Catalog JSON` and point it to `/products` on the same endpoint.
+  4. Run `aspire run`. Open Catalog JSON from `api`, run Clear catalog cache on `api`, then open Catalog JSON again to confirm the catalog is intact.
+hints:
+  - Use `CacheOutput` with `policy.Tag("catalog")` on the route and `IOutputCacheStore.EvictByTagAsync` in the admin handler.
+  - Register the action with `WithCommand`. Read the `http` endpoint URL in the callback, after Aspire has allocated the port.
+  - Set `DisplayText` and a relative `Url` with `WithUrlForEndpoint` without replacing the endpoint's assigned host or port.
+docs:
+  - title: Custom resource commands
+    url: https://aspire.dev/fundamentals/custom-resource-commands/
+  - title: Define custom resource URLs
+    url: https://aspire.dev/fundamentals/custom-resource-urls/
+checks:
+  - id: clear-catalog-cache-command
+    name: The API has a clear-catalog-cache resource command
+    type: command
+    resource: api
+    value: clear-catalog-cache
+    hint: Attach the command to the API resource, not the storefront or Redis resource.

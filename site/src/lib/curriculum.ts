@@ -14,6 +14,15 @@ export interface Track {
   folder: string;
   lessons: string[];
   challenges: { id: string; title: string; xp: number }[];
+  quiz: PublicQuiz | null;
+}
+
+// Only what the page shows. Answers and explanations stay on the server.
+export interface PublicQuiz {
+  id: string;
+  title: string;
+  xp: number;
+  questions: { prompt: string; options: string[] }[];
 }
 
 export interface Achievement {
@@ -39,7 +48,15 @@ export const tracks: Track[] = read('tracks.yaml').tracks.map((track: Omit<Track
           return { id, title, xp };
         })
     : [];
-  return { ...track, lessons, challenges };
+  const quizFile = path.join('tracks', track.folder, 'quiz.yaml');
+  const raw = fs.existsSync(path.join(curriculumRoot, quizFile)) ? read(quizFile) : null;
+  const quiz: PublicQuiz | null = raw && {
+    id: raw.id,
+    title: raw.title,
+    xp: raw.xp ?? 50,
+    questions: raw.questions.map((q: { prompt: string; options: string[] }) => ({ prompt: q.prompt, options: q.options })),
+  };
+  return { ...track, lessons, challenges, quiz };
 });
 
 export const achievements: Achievement[] = read('achievements.yaml').achievements;
@@ -49,5 +66,7 @@ export const trackForFolder = (folder: string) => {
   if (!track) throw new Error(`curriculum/tracks/${folder} isn't listed in tracks.yaml`);
   return track;
 };
+
+export const quizPath = (trackId: string) => `/tracks/${trackId}/quiz/`;
 
 export const lessonSlug = (trackId: string, lessonId: string) => `tracks/${trackId}/${lessonId}`;

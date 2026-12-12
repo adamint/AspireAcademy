@@ -17,6 +17,7 @@ export interface Profile {
   hideFromLeaderboard: boolean;
   lessons: string[];
   challenges: string[];
+  quizzes: string[];
   achievements: Record<string, string>;
 }
 

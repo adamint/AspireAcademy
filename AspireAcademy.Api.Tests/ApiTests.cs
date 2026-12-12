@@ -140,6 +140,36 @@ public class EndpointTests : IClassFixture<TestHost>
     }
 
     [Fact]
+    public async Task QuizzesAreCheckedForAnyoneAndAwardXpOnceWhenSignedIn()
+    {
+        int[] right = [1, 2, 0, 2, 1];
+        object Answers(params int[] a) => new { answers = a };
+
+        var anonymous = await Json(await host.CreateClient().PostAsJsonAsync("/api/quizzes/basics-quiz/check", Answers(right)));
+        Assert.True(anonymous.GetProperty("passed").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, anonymous.GetProperty("award").ValueKind);
+
+        var client = await host.SignedInAsync("quiz-taker");
+        var failing = await Json(await client.PostAsJsonAsync("/api/quizzes/basics-quiz/check", Answers(1, 2, 0, 0, 0)));
+        Assert.False(failing.GetProperty("passed").GetBoolean());
+        Assert.False(failing.GetProperty("results")[3].GetProperty("correct").GetBoolean());
+        Assert.Equal(2, failing.GetProperty("results")[3].GetProperty("answer").GetInt32());
+
+        // 4 of 5 is enough to pass.
+        var passing = await Json(await client.PostAsJsonAsync("/api/quizzes/basics-quiz/check", Answers(1, 2, 0, 2, 0)));
+        Assert.Equal(50, passing.GetProperty("award").GetProperty("xp").GetInt32());
+        var again = await Json(await client.PostAsJsonAsync("/api/quizzes/basics-quiz/check", Answers(right)));
+        Assert.True(again.GetProperty("award").GetProperty("alreadyDone").GetBoolean());
+
+        var me = await Json(await client.GetAsync("/api/me"));
+        Assert.Equal(50, me.GetProperty("xp").GetInt32());
+        Assert.Equal("basics-quiz", me.GetProperty("quizzes")[0].GetString());
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/quizzes/basics-quiz/check", Answers(1))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/quizzes/nope/check", Answers(1))).StatusCode);
+    }
+
+    [Fact]
     public async Task LessonCompletionAwardsXpOnce()
     {
         var client = await host.SignedInAsync("lesson-learner");

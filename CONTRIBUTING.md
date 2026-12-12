@@ -82,8 +82,13 @@ npx playwright test    # builds the site and mocks the API
 Each challenge lives in `curriculum/tracks/<track>/challenges/<id>/`:
 
 - `challenge.yaml` has the task, hints, links and checks.
-- `solution/` holds only the files this challenge changes. A challenge's starter is the track's `app/` plus every earlier challenge's `solution/`.
+- `starter/` (optional) holds files the challenge hands you, like a test project.
+- `solution/` holds only the files this challenge changes. A challenge's starter is the track's `app/` plus every earlier challenge's `starter/` and `solution/`, plus its own `starter/`.
 - `wrong/<name>/` is a deliberately wrong solution layered on top of the solution. It has to build and then fail a real check.
+
+Check types are `resource`, `reference`, `waitsFor`, `endpoint`, `env`, `healthCheck`, `parameter`, `volume` and `command` against the app model, `healthy` and `http` against the running app, and `tests`, which runs `dotnet test` on a project in the workspace. Set `mode: publish` to check the publish model instead (runtime checks aren't allowed there).
+
+A track can have a `quiz.yaml`. Keep quizzes for things a challenge can't check, like why you'd pick one approach over another. Passing is 80%.
 
 Run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build of the tool at your edits.
 

@@ -66,6 +66,16 @@ public static class Progression
         return Earn(user, content, content.Challenges[challengeId].Xp, now);
     }
 
+    public static Award CompleteQuiz(UserDoc user, ContentIndex content, string quizId, DateTimeOffset now)
+    {
+        if (user.Quizzes.ContainsKey(quizId))
+        {
+            return new Award(0, [], AlreadyDone: true);
+        }
+        user.Quizzes[quizId] = now;
+        return Earn(user, content, content.Quizzes[quizId].Xp, now);
+    }
+
     static Award Earn(UserDoc user, ContentIndex content, int xp, DateTimeOffset now)
     {
         var today = DateOnly.FromDateTime(now.UtcDateTime);
@@ -101,6 +111,7 @@ public static class Progression
     {
         "lessons" => user.Lessons.Count >= a.Count,
         "challenges" => user.Challenges.Values.Count(c => c.PassedAt is not null) >= a.Count,
+        "quizzes" => user.Quizzes.Count >= a.Count,
         "streak" => user.Streak >= a.Count,
         "xp" => user.Xp >= a.Count,
         "track" => content.Catalog.Tracks.FirstOrDefault(t => t.Id == a.Track) is { Challenges.Count: > 0 } track

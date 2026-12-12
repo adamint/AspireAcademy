@@ -26,9 +26,16 @@ public sealed class CheckSpec
     public string? Path { get; set; }
     public int? Status { get; set; }
     public string? Endpoint { get; set; }
+    public int? MinTests { get; set; }
 
     [JsonIgnore]
     public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http;
+}
+
+public static class CheckModes
+{
+    public const string Run = "run";
+    public const string Publish = "publish";
 }
 
 public static class CheckTypes
@@ -42,8 +49,12 @@ public static class CheckTypes
     public const string Parameter = "parameter";
     public const string Healthy = "healthy";
     public const string Http = "http";
+    public const string Volume = "volume";
+    public const string Command = "command";
+    // Runs `dotnet test` in the learner's workspace. The tool evaluates it, not the runner.
+    public const string Tests = "tests";
 
-    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Healthy, Http];
+    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Healthy, Http, Volume, Command, Tests];
 }
 
 public sealed class CheckRequest
@@ -51,6 +62,8 @@ public sealed class CheckRequest
     public List<CheckSpec> Checks { get; set; } = [];
     public Dictionary<string, string> Parameters { get; set; } = [];
     public int RuntimeTimeoutSeconds { get; set; } = 90;
+    // "publish" loads the model the way `aspire publish` and `aspire deploy` see it.
+    public string Mode { get; set; } = CheckModes.Run;
 }
 
 public sealed record CheckResult(string Id, string Name, bool Passed, string? Message, string? Hint);

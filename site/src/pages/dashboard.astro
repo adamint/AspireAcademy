@@ -10,6 +10,7 @@ const trackData = tracks
     href: `/${lessonSlug(t.id, t.lessons[0])}/`,
     lessons: t.lessons.map((l) => `${t.id}/${l}`),
     challenges: t.challenges.map((c) => c.id),
+    quiz: t.quiz?.id ?? null,
   }));
 ---
 
@@ -82,13 +83,16 @@ const trackData = tracks
     const longest = `Longest streak: ${profile.longestStreak} ${profile.longestStreak === 1 ? 'day' : 'days'}.`;
     $('[data-level-text]').textContent = next ? `${next - profile.xp} XP to level ${profile.level + 1}. ${longest}` : `Max level. ${longest}`;
 
-    const tracks: { id: string; title: string; href: string; lessons: string[]; challenges: string[] }[] = JSON.parse(root.dataset.tracks!);
+    const tracks: { id: string; title: string; href: string; lessons: string[]; challenges: string[]; quiz: string | null }[] =
+      JSON.parse(root.dataset.tracks!);
     $('[data-track-list]').innerHTML = tracks
       .map((t) => {
         const lessons = t.lessons.filter((l) => profile.lessons.includes(l)).length;
         const challenges = t.challenges.filter((c) => profile.challenges.includes(c)).length;
         return `<li><a href="${t.href}">${escape(t.title)}</a>
-          <span class="small">${lessons}/${t.lessons.length} lessons, ${challenges}/${t.challenges.length} challenges</span></li>`;
+          <span class="small">${lessons}/${t.lessons.length} lessons, ${challenges}/${t.challenges.length} challenges${
+            t.quiz ? `, quiz ${(profile.quizzes ?? []).includes(t.quiz) ? 'passed' : 'not taken'}` : ''
+          }</span></li>`;
       })
       .join('');
 

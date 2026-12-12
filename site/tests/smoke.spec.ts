@@ -14,6 +14,7 @@ const profile = {
   hideFromLeaderboard: false,
   lessons: ['basics/01-meet-bazaar'],
   challenges: ['basics-add-apphost'],
+  quizzes: [],
   achievements: { 'first-lesson': '2026-12-09T10:00:00Z' },
 };
 
@@ -55,7 +56,7 @@ test('dashboard shows level, track progress and earned achievements', async ({ p
   await page.goto('/dashboard/');
   await expect(page.locator('[data-level]')).toHaveText('2');
   await expect(page.locator('[data-streak]')).toHaveText('3');
-  await expect(page.locator('[data-track-list]')).toContainText('1/5 lessons, 1/4 challenges');
+  await expect(page.locator('[data-track-list]')).toContainText('1/5 lessons, 1/4 challenges, quiz not taken');
   await expect(page.locator('[data-achievement="first-lesson"]')).toHaveClass(/earned/);
   await expect(page.locator('[data-achievement="first-check"]')).not.toHaveClass(/earned/);
 });
@@ -77,4 +78,27 @@ test('GitHub sign-in callback stores the token and returns to the dashboard', as
   await expect(page).toHaveURL(/\/dashboard\/$/);
   expect(await page.evaluate(() => localStorage.getItem('aspire-academy-token'))).toBe('from-github');
   await expect(page.locator('[data-level]')).toHaveText('2');
+});
+
+test('quiz shows explanations and never ships the answers in the page', async ({ page }) => {
+  const html = await (await page.request.get('/tracks/basics/quiz/')).text();
+  expect(html).not.toContain('explanation:');
+  expect(html).not.toContain('A reference is what passes');
+
+  await page.route('http://api.test/api/quizzes/basics-quiz/check', (route) =>
+    route.fulfill({
+      json: {
+        correct: 5,
+        total: 5,
+        passed: true,
+        results: Array.from({ length: 5 }, () => ({ correct: true, answer: 0, explanation: 'Because.' })),
+        award: null,
+      },
+    }),
+  );
+  await page.goto('/tracks/basics/quiz/');
+  for (let i = 0; i < 5; i++) await page.locator(`[data-question="${i}"] input`).first().check();
+  await page.getByRole('button', { name: 'Check my answers' }).click();
+  await expect(page.locator('[data-quiz-status]')).toContainText('5/5 right. You passed. Sign in to earn XP for it.');
+  await expect(page.locator('.explanation').first()).toContainText('Because.');
 });

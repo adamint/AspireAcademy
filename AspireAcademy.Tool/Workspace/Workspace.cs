@@ -41,10 +41,11 @@ public static class Materializer
 {
     static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", "node_modules", ".git", ".vs" };
 
-    // Each challenge's solution/ folder holds only what it changes, so the starter for challenge N is the
-    // track's app plus solutions 1..N-1, and the solution is that plus its own overlay.
+    // Each challenge's starter/ (files it provides) and solution/ (what the learner changes) hold only what's new,
+    // so the starter for challenge N is the track's app plus starters and solutions 1..N-1 plus starter N,
+    // and the solution is that plus solution N.
     public static void Starter(Challenge challenge, string destination) =>
-        Copy(destination, [.. Layers(challenge, includeOwnSolution: false), challenge.StarterDirectory]);
+        Copy(destination, [.. Layers(challenge, includeOwnSolution: false)]);
 
     public static void Solution(Challenge challenge, string destination) =>
         Copy(destination, [.. Layers(challenge, includeOwnSolution: true)]);
@@ -57,8 +58,10 @@ public static class Materializer
         yield return challenge.Track.AppDirectory;
         foreach (var earlier in challenge.Track.Challenges.TakeWhile(c => c != challenge))
         {
+            yield return earlier.StarterDirectory;
             yield return earlier.SolutionDirectory;
         }
+        yield return challenge.StarterDirectory;
         if (includeOwnSolution)
         {
             yield return challenge.SolutionDirectory;
@@ -90,6 +93,37 @@ public static class Materializer
                 CopyDirectory(dir, Path.Combine(destination, name));
             }
         }
+    }
+
+    // When an existing workspace switches to a challenge that ships provided files (its starter/ folder), copy in the
+    // ones that are missing. Files the learner already has are never overwritten; differing ones are reported instead.
+    public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root)
+    {
+        List<string> added = [], differing = [];
+        if (!Directory.Exists(challenge.StarterDirectory))
+        {
+            return (added, differing);
+        }
+        foreach (var source in Directory.EnumerateFiles(challenge.StarterDirectory, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(challenge.StarterDirectory, source);
+            if (relative.Split(Path.DirectorySeparatorChar).Any(SkippedDirectories.Contains))
+            {
+                continue;
+            }
+            var target = Path.Combine(root, relative);
+            if (!File.Exists(target))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(source, target);
+                added.Add(relative);
+            }
+            else if (File.ReadAllText(target) != File.ReadAllText(source))
+            {
+                differing.Add(relative);
+            }
+        }
+        return (added, differing);
     }
 
     // Clears a workspace before --reset, keeping git history.

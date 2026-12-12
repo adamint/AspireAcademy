@@ -1,0 +1,15 @@
+{
+  "name": "bazaar-storefront",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  }
+}

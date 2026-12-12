@@ -1,0 +1,36 @@
+id: observability-quiz
+title: Observability check-in
+xp: 50
+questions:
+  - prompt: The storefront shows an error, but `web` and `api` are both healthy in the dashboard. Where do you look first?
+    options:
+      - The API's connection string
+      - Restart both resources
+      - The trace for the failing request, following the outgoing call from `web` into `api`
+      - The console logs of PostgreSQL
+    answer: 2
+    explanation: Health checks don't exercise the failing path. The trace shows which call failed and what `api` returned.
+  - prompt: Why do `web` and `api` spans for one page load share a trace ID?
+    options:
+      - The dashboard groups spans by timestamp
+      - Both services write to the same log file
+      - The AppHost reference assigns it
+      - The HTTP client propagates trace context and the API continues it, using the instrumentation from ServiceDefaults
+    answer: 3
+    explanation: Context propagation comes from the OpenTelemetry setup in ServiceDefaults, not from the reference.
+  - prompt: You add a `Bazaar.Orders` ActivitySource but its spans never show up. What's the most likely fix?
+    options:
+      - Call `AddSource("Bazaar.Orders")` in the tracing setup in ServiceDefaults
+      - Rename the span to match the source
+      - Add a `WaitFor` on the dashboard
+      - Create the ActivitySource on each request
+    answer: 0
+    explanation: Tracing only collects sources it's subscribed to. `AddSource` takes the source name, not the span name.
+  - prompt: Why not tag the `orders_placed` counter with each order ID?
+    options:
+      - It would double count orders
+      - Counters can't have tags
+      - The dashboard hides tagged metrics
+      - Every distinct ID creates a new time series, which makes the metric expensive and hard to use
+    answer: 3
+    explanation: High-cardinality tags blow up the number of series. Put the ID on a log or a span if you need it.

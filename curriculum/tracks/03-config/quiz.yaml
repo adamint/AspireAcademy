@@ -1,0 +1,36 @@
+id: config-quiz
+title: Configuration check-in
+xp: 50
+questions:
+  - prompt: You set `endpoint.Port = 5310` on the API's `http` endpoint. What did you change?
+    options:
+      - Nothing in run mode, ports only apply after deploy
+      - The port callers use, while the API keeps listening on its own target port behind the proxy
+      - The port the API process listens on
+      - The port in launchSettings.json
+    answer: 1
+    explanation: "`Port` is what callers use. `TargetPort` is what the service listens on, and Aspire's proxy sits between them."
+  - prompt: Bazaar calls a shipping partner that someone else runs. Why model it with `AddExternalService` instead of hard-coding the URL in the API?
+    options:
+      - The API resolves it by name through service discovery, so changing the address is an AppHost configuration change
+      - It encrypts calls to the partner
+      - It makes the API wait for the partner before starting
+      - Aspire starts and health checks the partner for you
+    answer: 0
+    explanation: The AppHost owns the address and passes it to the API as configuration. Aspire doesn't start the service, and you shouldn't make the store wait on it.
+  - prompt: "What does `secret: true` on a parameter do?"
+    options:
+      - Stops your code from logging the value
+      - Encrypts the value in the process environment
+      - Stores the value in Azure Key Vault
+      - Marks the value as sensitive, so tools treat it that way, without encrypting it
+    answer: 3
+    explanation: It marks the input as sensitive. Your app still gets plain configuration, and user secrets aren't encrypted either.
+  - prompt: The reporting team runs their own PostgreSQL. What's the right way to give Bazaar's API a connection to it?
+    options:
+      - Add a `WaitFor` on the reporting database
+      - "`AddConnectionString` backed by a secret parameter, plus a reference from `api`"
+      - "`AddPostgres(\"reporting\")` in the AppHost"
+      - Put the connection string in the API's appsettings.json
+    answer: 1
+    explanation: AddPostgres would start a new server. A connection string resource keeps the database where it is and still supplies `ConnectionStrings__reporting` through a reference.
