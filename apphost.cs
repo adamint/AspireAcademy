@@ -1,119 +1,63 @@
-#:sdk Aspire.AppHost.Sdk@13.2.0
-#:package Aspire.Hosting.Azure.PostgreSQL@13.*
-#:package Aspire.Hosting.Azure.AppContainers@13.*
-#:package Aspire.Hosting.JavaScript@13.*
-#:property NoWarn=ASPIRECSHARPAPPS001;ASPIREACADOMAINS001
+#:package Aspire.Hosting.AppHost@17.0.1
+#:package Aspire.Hosting.Dotnet@17.0.1
+#:package Aspire.Hosting.Azure.AppContainers@17.0.1
+#:package Aspire.Hosting.Azure.CosmosDB@17.0.1
 
-#pragma warning disable ASPIREPUBLISHERS001  // Azure publishers are in preview
-
-using Aspire.Hosting.ApplicationModel;
+using Azure.Provisioning.CosmosDB;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-// Azure Container Apps compute environment (used by aspire publish/deploy)
 builder.AddAzureContainerAppEnvironment("aca-env");
 
-// Infrastructure — Azure-native in publish mode, local containers in run mode
-var postgresServer = builder.AddAzurePostgresFlexibleServer("postgres")
-    .RunAsContainer(c => c.WithDataVolume("aspire-learn-pgdata").WithPgAdmin());
-var postgres = postgresServer.AddDatabase("academydb");
-var openai = builder.AddConnectionString("openai");
+// Cosmos DB free tier: 1000 RU/s shared by everything in the database, and 25 GB.
+// Locally it's the vNext emulator, with Data Explorer for poking at documents.
+var cosmos = builder.AddAzureCosmosDB("cosmos")
+    .RunAsEmulator(emulator => emulator.WithDataExplorer().WithLifetime(ContainerLifetime.Persistent))
+    .ConfigureInfrastructure(infra =>
+    {
+        var account = infra.GetProvisionableResources().OfType<CosmosDBAccount>().Single();
+        account.IsFreeTierEnabled = true;
+        account.Capabilities.Clear(); // Aspire defaults to serverless, which can't use the free tier.
+        var database = infra.GetProvisionableResources().OfType<CosmosDBSqlDatabase>().Single();
+        database.Options = new CosmosDBCreateUpdateConfig { Throughput = 1000 };
+    });
+cosmos.AddCosmosDatabase("academydb", databaseName: "academy")
+    .AddContainer("academy-container", "/pk", containerName: "academy");
 
-// Custom domain parameters (used only during publish/deploy)
-var customDomain = builder.AddParameter("customDomain");
-var certificateName = builder.AddParameter("certificateName");
-
-// API backend
-var api = builder.AddCSharpApp("api", "./AspireAcademy.Api/")
-    .WithReference(postgres)
-    .WithReference(openai)
-    .WaitFor(postgres)
+var api = builder.AddDotnetProject("api", "./AspireAcademy.Api/AspireAcademy.Api.csproj")
+    .WithReference(cosmos)
+    .WaitFor(cosmos)
     .WithHttpHealthCheck("/health")
     .WithExternalHttpEndpoints()
     .PublishAsAzureContainerApp((infra, app) =>
     {
-        app.ConfigureCustomDomain(customDomain, certificateName);
+        // Scale to zero when idle. The first request after a quiet spell takes a few seconds.
+        app.Template.Scale.MinReplicas = 0;
+        app.Template.Scale.MaxReplicas = 1;
     });
 
 if (builder.ExecutionContext.IsRunMode)
 {
-    // Dev: derive a stable key from the machine name so tokens survive restarts
-    var devJwtKey = Convert.ToBase64String(
-        System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes($"AspireAcademy-dev-jwt-{Environment.MachineName}")));
-    api = api.WithEnvironment("Jwt__Key", devJwtKey);
+    // A stable dev key so tokens survive AppHost restarts. Never used outside your machine.
+    var devJwtKey = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes($"aspire-academy-dev-{Environment.MachineName}")));
+    api.WithEnvironment("Jwt__Key", devJwtKey);
+
+    // GitHub sign-in is optional locally; set these with `aspire secret set` to try it. Dev login works without them.
+    foreach (var (parameter, variable) in new[] { ("github-client-id", "GitHub__ClientId"), ("github-client-secret", "GitHub__ClientSecret") })
+    {
+        if (builder.Configuration[$"Parameters:{parameter}"] is { Length: > 0 })
+        {
+            api.WithEnvironment(variable, builder.AddParameter(parameter, secret: parameter.EndsWith("secret")));
+        }
+    }
 }
 else
 {
-    // Publish/deploy: register parameter (prompted once, stored as ACA secret)
-    var jwtKey = builder.AddParameter("jwt-key", secret: true);
-    api = api.WithEnvironment("Jwt__Key", jwtKey);
+    api.WithEnvironment("Jwt__Key", builder.AddParameter("jwt-key", secret: true))
+        .WithEnvironment("GitHub__ClientId", builder.AddParameter("github-client-id"))
+        .WithEnvironment("GitHub__ClientSecret", builder.AddParameter("github-client-secret", secret: true))
+        .WithEnvironment("Cors__Origins", builder.AddParameter("cors-origins"));
 }
-
-// ── Custom Aspire Dashboard commands ──
-
-// Generate a random secret for internal admin commands (not guessable from outside)
-var adminSecret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-
-// Pass the secret to the API as configuration so IsAdmin can verify it
-api = api.WithEnvironment("Admin__InternalSecret", adminSecret);
-
-// Helper to add internal admin auth header to requests
-Task AddAdminHeader(HttpCommandRequestContext ctx)
-{
-    ctx.Request.Headers.Add("X-Aspire-Admin", adminSecret);
-    return Task.CompletedTask;
-}
-
-// API resource commands
-api.WithHttpCommand("/api/admin/reload-curriculum-internal", "Reload Curriculum", commandOptions: new HttpCommandOptions
-{
-    Description = "Re-reads curriculum YAML/Markdown files from disk without restarting",
-    ConfirmationMessage = "Reload all curriculum content from disk?",
-    IconName = "ArrowSync",
-    PrepareRequest = AddAdminHeader
-});
-
-api.WithHttpCommand("/api/admin/seed-test-data-internal", "Seed Test Data", commandOptions: new HttpCommandOptions
-{
-    Description = "Creates a test user with sample progress for development",
-    IconName = "PersonAdd",
-    PrepareRequest = AddAdminHeader
-});
-
-api.WithHttpCommand("/api/admin/flush-db-internal", "Flush Database", commandOptions: new HttpCommandOptions
-{
-    Description = "Drops and recreates all tables, then reloads curriculum (dev only)",
-    ConfirmationMessage = "⚠️ This will DELETE all data and recreate the schema. Continue?",
-    IconName = "DatabaseWarning",
-    PrepareRequest = AddAdminHeader
-});
-
-// PostgreSQL resource command — resets data via the API's flush-db endpoint
-postgresServer.WithHttpCommand("/api/admin/flush-db-internal", "Reset Data",
-    endpointSelector: () => api.GetEndpoint("http"),
-    commandOptions: new HttpCommandOptions
-    {
-        Description = "Drops all tables and reloads curriculum data",
-        ConfirmationMessage = "⚠️ This will DELETE all database data and recreate the schema. Continue?",
-        IconName = "DatabaseLightning",
-        PrepareRequest = AddAdminHeader
-    });
-
-// React frontend (Vite)
-// Dev: runs as separate Vite dev server with proxy to API
-// Publish: build output bundled into API container as static files
-var web = builder.AddViteApp("web", "./AspireAcademy.Web")
-    .WithNpm()
-    .WithReference(api)
-    .WaitFor(api);
-
-if (builder.ExecutionContext.IsRunMode)
-{
-    web.WithEndpoint("http", e => e.Port = 5173);
-}
-
-// In publish mode, bundle the React build into the API container's wwwroot folder
-api.PublishWithContainerFiles(web, "./wwwroot");
 
 builder.Build().Run();

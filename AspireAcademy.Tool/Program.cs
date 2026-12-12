@@ -2,6 +2,7 @@ using AspireAcademy.Tool;
 using AspireAcademy.Tool.Curriculum;
 using AspireAcademy.Tool.Grading;
 using AspireAcademy.Tool.Mcp;
+using AspireAcademy.Tool.Progress;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,8 @@ const string Usage = """
       aspire-academy check [<id>]               Grade the app in this workspace
       aspire-academy hint [<n>]                 Reveal the next hint (or hints 1..n)
       aspire-academy status                     Show your progress
+      aspire-academy login                      Sign in with GitHub to sync XP to learnaspire.dev
+      aspire-academy logout                     Sign out (local progress is kept)
       aspire-academy mcp                        Run the MCP server (stdio) for your AI client
       aspire-academy verify [<id>]              Maintainers: check solutions pass and wrong solutions fail
 
@@ -82,7 +85,29 @@ switch (args[0])
     }
 
     case "status":
-        return Print(academy.Status());
+        return Print(await academy.StatusAsync());
+
+    case "login":
+    {
+        var baseUrl = AcademyApi.DefaultBaseUrl;
+        var devIndex = rest.IndexOf("--dev");
+        try
+        {
+            var credentials = devIndex >= 0 && devIndex + 1 < rest.Count
+                ? await academy.Api.DevLoginAsync(baseUrl, rest[devIndex + 1], default)
+                : await academy.Api.LoginWithDeviceFlowAsync(baseUrl, start =>
+                    Console.WriteLine($"Open {start.VerificationUri} and enter the code {start.UserCode}. Waiting..."), default);
+            Console.WriteLine(await academy.LoginAsync(credentials));
+            return 0;
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or TimeoutException or UnauthorizedAccessException)
+        {
+            return Fail($"Sign-in failed: {e.Message}");
+        }
+    }
+
+    case "logout":
+        return Print(Academy.Logout());
 
     case "mcp":
     {

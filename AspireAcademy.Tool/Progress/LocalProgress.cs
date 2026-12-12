@@ -2,11 +2,13 @@ using System.Text.Json;
 
 namespace AspireAcademy.Tool.Progress;
 
-// Progress on this machine. Phase 2 syncs passed checks to the API when signed in.
+// Progress on this machine. Passed challenges sync to learnaspire.dev when you're signed in.
 public sealed class LocalProgress
 {
     public Dictionary<string, DateTimeOffset> Passed { get; set; } = [];
     public Dictionary<string, int> HintsShown { get; set; } = [];
+    // Challenges the signed-in account already has on the server.
+    public HashSet<string> Synced { get; set; } = [];
 
     public static string HomeDirectory =>
         Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_HOME") is { Length: > 0 } overridden

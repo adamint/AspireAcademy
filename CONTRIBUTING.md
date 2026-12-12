@@ -1,294 +1,83 @@
 # Contributing to Aspire Academy
 
-## Getting Started
+## What you need
 
-### Prerequisites
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [Aspire CLI](https://aspire.dev/docs/get-started/setup-tooling): `curl -sSL https://aspire.dev/install.sh | bash` on macOS and Linux, or `irm https://aspire.dev/install.ps1 | iex` on Windows
+- Docker, for the Cosmos DB emulator
 
-- [.NET SDK](https://dotnet.microsoft.com/download) (see `global.json` or `.csproj` files for version)
-- [Node.js 22+](https://nodejs.org/)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [Aspire CLI](https://aspire.dev/docs/get-started/setup-tooling): install via `curl -sSL https://aspire.dev/install.sh | bash` (macOS/Linux) or `irm https://aspire.dev/install.ps1 | iex` (Windows)
-
-### Clone & Run
+## Run it
 
 ```bash
-git clone <repo-url>
-cd AspireAcademy
-
-# Set the OpenAI connection string (required for AI Tutor; optional for everything else)
-aspire secret set ConnectionStrings:openai "Key=sk-your-openai-api-key"
-
-# Start the full stack
 aspire run
 ```
 
-This starts PostgreSQL, Redis, the .NET API, and the React frontend. The Aspire Dashboard opens automatically.
+That starts the Cosmos DB emulator and the API. The emulator keeps its data between runs. The dashboard link shows up in the terminal.
 
-### Install Frontend Dependencies Separately (if needed)
+### Signing in locally
 
-```bash
-cd AspireAcademy.Web
-npm install
-```
-
-## Project Structure
-
-```
-AspireAcademy/
-├── apphost.cs                          # Aspire AppHost — orchestrates all services
-├── aspire.config.json                  # Aspire configuration & profiles
-├── AspireAcademy.Api/                  # .NET API (C# Minimal APIs)
-│   ├── Program.cs                      # Entry point, middleware, DI
-│   ├── Endpoints/                      # Endpoint groups (Auth, Curriculum, Quiz, etc.)
-│   ├── Models/                         # EF Core entity models
-│   ├── Data/AcademyDbContext.cs        # Database context
-│   ├── Services/                       # Business logic (Gamification, AI Tutor, etc.)
-│   ├── Curriculum/                     # Content files (loaded at startup)
-│   │   ├── worlds.yaml                 # Curriculum structure (source of truth)
-│   │   ├── achievements.yaml           # Achievement definitions
-│   │   ├── content/                    # Lesson prose (Markdown)
-│   │   ├── quizzes/                    # Quiz questions (YAML)
-│   │   └── challenges/                 # Code challenges (YAML)
-│   └── Migrations/                     # EF Core migrations
-├── AspireAcademy.Web/                  # React frontend (Vite + Chakra UI)
-│   └── src/
-│       ├── pages/                      # Route pages
-│       ├── components/                 # Shared components
-│       ├── store/                      # Zustand state stores
-│       └── services/                   # API client layer (apiClient.ts)
-├── AspireAcademy.Api.Tests/            # Backend tests (xUnit)
-│   ├── *EndpointsTests.cs              # API endpoint integration tests
-│   ├── *ServiceTests.cs                # Service unit tests
-│   ├── E2E/                            # Playwright E2E tests (C# harness)
-│   └── Fixtures/                       # Test data & shared fixtures
-├── AspireAcademy.ServiceDefaults/      # OpenTelemetry, health checks, resilience
-└── AspireAcademy.TestAppHost/          # Minimal AppHost for test isolation
-```
-
-## Running Tests
-
-### Backend Tests (xUnit)
+You don't need a GitHub OAuth app for local work. In Development, the API has a dev login:
 
 ```bash
-# Run all backend tests
-dotnet test AspireAcademy.Api.Tests/
-
-# Run a specific test class
-dotnet test AspireAcademy.Api.Tests/ --filter "FullyQualifiedName~AuthEndpointsTests"
-
-# Run with verbose output
-dotnet test AspireAcademy.Api.Tests/ -v normal
+curl -X POST http://localhost:<api-port>/auth/dev -H 'content-type: application/json' -d '{"login":"ada"}'
 ```
 
-Backend tests use `AcademyApiFactory` (a `WebApplicationFactory<Program>`) with an in-memory SQLite database and fake Redis. No Docker required.
-
-### Frontend Unit Tests (Vitest)
+To point the tool at your local API:
 
 ```bash
-cd AspireAcademy.Web
-
-# Run all tests
-npm test
-
-# Run in watch mode
-npm test -- --watch
-
-# Run a specific file
-npx vitest run src/store/__tests__/authStore.test.ts
+export ASPIRE_ACADEMY_API=http://localhost:<api-port>
+dotnet run --project AspireAcademy.Tool -- login --dev ada
 ```
 
-### Frontend Type Checking
+To test real GitHub sign-in, create a GitHub OAuth app with device flow enabled and the callback `http://localhost:<api-port>/auth/github/callback`, then:
 
 ```bash
-cd AspireAcademy.Web
-npm run type-check
+aspire secret set Parameters:github-client-id <client id>
+aspire secret set Parameters:github-client-secret <client secret>
 ```
 
-### E2E Tests (Playwright)
+## How the code is laid out
 
-E2E tests require the full app to be running:
+```
+apphost.cs                      Aspire 17 AppHost: Cosmos DB and the API
+AspireAcademy.Tool/             The aspire-academy .NET tool (CLI and MCP server)
+AspireAcademy.Grader.Runner/    Grader code compiled into the learner's check project
+AspireAcademy.Api/              Minimal API: auth, progress, achievements, leaderboards
+AspireAcademy.ServiceDefaults/  OpenTelemetry, health checks and resilience
+curriculum/
+  tracks.yaml                   Tracks, in order
+  achievements.yaml             Achievements and what unlocks them
+  tracks/<track>/app/           The track's starting app
+  tracks/<track>/lessons/       Lessons (Markdown)
+  tracks/<track>/challenges/    Challenges (see below)
+  legacy/                       The old curriculum, kept as source material
+AspireAcademy.Tool.Tests/       Tool tests, plus every challenge's solutions
+AspireAcademy.Api.Tests/        API tests with an in-memory store and fake GitHub
+```
+
+The tool and the API both read `curriculum/`. The tool bundles it into the package, and the API copies the YAML and Markdown into its output.
+
+## Tests
 
 ```bash
-# Terminal 1: Start the app
-aspire run
-
-# Terminal 2: Run E2E tests
-cd AspireAcademy.Web
-npm run test:e2e
+dotnet test AspireAcademy.Api.Tests
+dotnet test AspireAcademy.Tool.Tests --filter 'Category!=Challenges'   # fast
+dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges'    # grades every solution, a few minutes
 ```
 
-### Linting
+None of these need Docker. The API tests swap Cosmos DB for an in-memory store.
 
-```bash
-cd AspireAcademy.Web
-npm run lint
-```
+## Writing challenges
 
-## Development Workflow
+Each challenge lives in `curriculum/tracks/<track>/challenges/<id>/`:
 
-### Making API Changes
+- `challenge.yaml` has the task, hints, links and checks.
+- `solution/` holds only the files this challenge changes. A challenge's starter is the track's `app/` plus every earlier challenge's `solution/`.
+- `wrong/<name>/` is a deliberately wrong solution layered on top of the solution. It has to build and then fail a real check.
 
-1. Edit endpoint files in `AspireAcademy.Api/Endpoints/`
-2. If you change the database model, add a migration:
-   ```bash
-   cd AspireAcademy.Api
-   dotnet ef migrations add YourMigrationName
-   ```
-3. Run the relevant tests:
-   ```bash
-   dotnet test AspireAcademy.Api.Tests/ --filter "FullyQualifiedName~YourEndpointTests"
-   ```
-4. The API hot-reloads during `aspire run` — changes are picked up automatically.
+Run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build of the tool at your edits.
 
-### Making Frontend Changes
+## Style
 
-1. Edit components in `AspireAcademy.Web/src/`
-2. Vite provides instant HMR — changes appear immediately in the browser
-3. Run type checking: `npm run type-check`
-4. Run tests: `npm test`
-
-### Editing Curriculum Content
-
-Curriculum is loaded from files at app startup. No migrations needed.
-
-- **Lessons**: Add/edit Markdown files in `Curriculum/content/world-N/`
-- **Quizzes**: Add/edit YAML files in `Curriculum/quizzes/`
-- **Challenges**: Add/edit YAML files in `Curriculum/challenges/`
-- **Structure**: Edit `Curriculum/worlds.yaml` to add worlds, modules, or lessons
-- **Achievements**: Edit `Curriculum/achievements.yaml`
-
-After editing, click **"Reload Curriculum"** in the Aspire Dashboard (on the API resource), or restart the app.
-
-### Adding a New Endpoint Group
-
-1. Create `AspireAcademy.Api/Endpoints/YourEndpoints.cs`:
-   ```csharp
-   namespace AspireAcademy.Api.Endpoints;
-
-   public static class YourEndpoints
-   {
-       public static void MapYourEndpoints(this WebApplication app)
-       {
-           var group = app.MapGroup("/api/your-feature")
-               .RequireAuthorization();
-           
-           group.MapGet("/", async (AcademyDbContext db) =>
-           {
-               // ...
-           });
-       }
-   }
-   ```
-
-2. Register it in `Program.cs`:
-   ```csharp
-   app.MapYourEndpoints();
-   ```
-
-3. Add test file `AspireAcademy.Api.Tests/YourEndpointsTests.cs`.
-
-## Architecture Decisions
-
-- **Aspire orchestration**: All services (API, frontend, PostgreSQL, Redis) are defined in `apphost.cs` and started together
-- **Minimal APIs**: No controllers — all endpoints use `MapGroup` + `MapGet`/`MapPost`
-- **SQLite for tests**: `AcademyApiFactory` swaps PostgreSQL for in-memory SQLite so tests run without Docker
-- **JWT authentication**: Stateless auth tokens, no session state
-- **Curriculum as files**: Markdown + YAML on disk, loaded into the database at startup. Easy to edit, diff, and review
-- **Azure deployment**: `aspire deploy` provisions everything via Bicep. See [DEPLOYMENT.md](DEPLOYMENT.md)
-
-## Code Style
-
-- **C#**: Default .NET conventions, `nullable` enabled, `ImplicitUsings` enabled
-- **TypeScript**: ESLint config in `eslint.config.js`, strict mode enabled
-- **No unnecessary abstractions**: Keep endpoints and services simple and direct
-- **Tests are required** for new API endpoints
-
-## Releasing a New Version
-
-Releases are cut manually when you're ready to ship. The `scripts/release.sh` script handles the full flow:
-
-### 1. Update the Changelog
-
-Before releasing, add an entry to `AspireAcademy.Web/src/data/changelog.ts` at the **top** of the array:
-
-```typescript
-{
-  version: '1.4.0',
-  date: '2026-04-01',
-  title: '🎯 Your Release Title',
-  highlights: ['Feature A', 'Feature B'],
-  entries: [
-    { type: 'feature', text: 'Description of new feature' },
-    { type: 'improvement', text: 'Description of improvement' },
-    { type: 'fix', text: 'Description of bug fix' },
-  ]
-},
-```
-
-This powers the **What's New** page in the app. The release script and CI will **fail** if the changelog entry is missing.
-
-### 2. Commit and Release
-
-```bash
-git add -A && git commit -m "Prepare release 1.4.0"
-./scripts/release.sh 1.4.0
-```
-
-The script will:
-- Verify the changelog has an entry for this version
-- Check for uncommitted changes
-- Run backend tests and frontend checks
-- Create a git tag `v1.4.0` and push it
-
-Pushing the tag triggers the **Release** GitHub Actions workflow, which runs full CI and creates a GitHub Release with auto-extracted release notes.
-
-### 3. Automated Deployment
-
-When the release workflow passes all tests, it automatically deploys to Azure:
-
-1. Installs the Aspire CLI and logs in to Azure via OIDC
-2. Runs `aspire deploy` targeting the production resource group
-3. Runs a smoke test against `/health`
-4. Updates the GitHub Release with the deployed URL
-
-You can also trigger a deploy-only run (skip tests) from the **Actions** tab → **Release & Deploy** → **Run workflow** → check "Skip tests".
-
-For manual deployments or first-time setup, see [DEPLOYMENT.md](DEPLOYMENT.md).
-
-## CI/CD
-
-| Workflow | Trigger | What it does |
-|----------|---------|-------------|
-| **CI** (`.github/workflows/ci.yml`) | Push to `main`, PRs | Unit tests, integration tests, frontend type-check/lint/build (3 parallel jobs) |
-| **Release & Deploy** (`.github/workflows/release.yml`) | `v*` tags or manual dispatch | Validates changelog → runs full CI → creates GitHub Release → deploys to Azure |
-
-### Azure Setup (one-time)
-
-The deploy job uses OIDC federated credentials (no stored passwords). You need to configure:
-
-1. **GitHub Environment**: Create a `production` environment in repo Settings → Environments
-2. **Azure App Registration**: Create an app with federated credential for `repo:adamint/AspireAcademy:environment:production`
-3. **Repository Secrets**:
-   - `AZURE_CLIENT_ID` — App registration client ID
-   - `AZURE_TENANT_ID` — Entra ID tenant ID
-   - `AZURE_SUBSCRIPTION_ID` — Target subscription
-4. **Repository Variables**:
-   - `AZURE_RESOURCE_GROUP` — Target resource group name
-   - `AZURE_LOCATION` — Azure region (default: `eastus`)
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed Azure setup.
-
-## Useful Commands
-
-| Command | Description |
-|---------|-------------|
-| `aspire run` | Start the full stack locally |
-| `aspire run --watch` | Start with file watching (auto-restart on changes) |
-| `dotnet test AspireAcademy.Api.Tests/` | Run all backend tests |
-| `cd AspireAcademy.Web && npm test` | Run frontend unit tests |
-| `cd AspireAcademy.Web && npm run test:e2e` | Run Playwright E2E tests |
-| `cd AspireAcademy.Web && npm run type-check` | TypeScript type checking |
-| `cd AspireAcademy.Web && npm run lint` | ESLint |
-| `./scripts/release.sh <version>` | Tag & push a release (runs checks first) |
-| `aspire publish -o ./aspire-output` | Generate deployment artifacts (Bicep) |
-| `aspire deploy` | Deploy to Azure |
+- It's "Aspire", never ".NET Aspire". Aspire is polyglot, so keep copy language-neutral where you can.
+- Lessons are practical: say what you're building, show the change, end with a "Try it" step that runs `aspire-academy check`.

@@ -1,0 +1,45 @@
+# Achievements are awarded by the API from recorded lesson completions and grader results.
+# type: lessons | challenges | track | streak | xp. "count" is the threshold; "track" names a track id.
+achievements:
+  - id: first-lesson
+    title: First steps
+    description: Finish your first lesson.
+    icon: "👣"
+    type: lessons
+    count: 1
+  - id: first-check
+    title: It builds, it passes
+    description: Pass your first challenge.
+    icon: "✅"
+    type: challenges
+    count: 1
+  - id: five-challenges
+    title: Getting the hang of it
+    description: Pass five challenges.
+    icon: "🧩"
+    type: challenges
+    count: 5
+  - id: track-basics
+    title: Aspireified
+    description: Finish the Add Aspire to an existing app track.
+    icon: "🚀"
+    type: track
+    track: basics
+  - id: streak-3
+    title: Three in a row
+    description: Learn something three days in a row.
+    icon: "🔥"
+    type: streak
+    count: 3
+  - id: streak-7
+    title: A whole week
+    description: Learn something seven days in a row.
+    icon: "📅"
+    type: streak
+    count: 7
+  - id: xp-1000
+    title: Four digits
+    description: Earn 1,000 XP.
+    icon: "⭐"
+    type: xp
+    count: 1000

@@ -31,8 +31,8 @@ public sealed class AcademyTools(Academy academy)
         return academy.FormatReport(c, report);
     }
 
-    [McpServerTool(Name = "get_progress", ReadOnly = true), Description("Shows the learner's progress: challenges passed, XP and what's next.")]
-    public string GetProgress() => academy.Status();
+    [McpServerTool(Name = "get_progress", ReadOnly = true), Description("Shows the learner's progress: challenges passed, XP, level, streak and what's next.")]
+    public Task<string> GetProgress(CancellationToken cancellationToken) => academy.StatusAsync(cancellationToken);
 
     [McpServerTool(Name = "get_docs_links", ReadOnly = true), Description("Gets the lesson and aspire.dev reference links for the current challenge.")]
     public string GetDocsLinks() =>

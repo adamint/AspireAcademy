@@ -7,8 +7,12 @@ using AspireAcademy.Tool.Workspace;
 namespace AspireAcademy.Tool;
 
 // Everything the CLI and the MCP server can do. Methods return plain text so both can share it.
-public sealed class Academy(Catalog catalog, string workingDirectory)
+public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi? api = null)
 {
+    readonly AcademyApi api = api ?? AcademyApi.Create();
+
+    public AcademyApi Api => this.api;
+
     public Catalog Catalog => catalog;
 
     public LearnerWorkspace? Workspace => LearnerWorkspace.Find(workingDirectory);
@@ -154,8 +158,62 @@ public sealed class Academy(Catalog catalog, string workingDirectory)
             var local = LocalProgress.Load();
             local.MarkPassed(challenge.Id);
             local.Save();
+            report.SyncNote = await SyncAsync(ct);
         }
         return report;
+    }
+
+    // Sends every locally passed challenge the server doesn't have yet. Returns a line for the learner, or null when signed out.
+    public async Task<string?> SyncAsync(CancellationToken ct = default)
+    {
+        if (Credentials.Load() is not { } credentials)
+        {
+            return "Sign in with `aspire-academy login` to earn XP and show up on the leaderboard.";
+        }
+        var local = LocalProgress.Load();
+        var pending = local.Passed.Keys.Where(id => !local.Synced.Contains(id)).Select(catalog.FindChallenge).OfType<Challenge>().ToList();
+        if (pending.Count == 0)
+        {
+            return null;
+        }
+        var xp = 0;
+        var achievements = new List<string>();
+        try
+        {
+            foreach (var challenge in pending)
+            {
+                var result = await api.SubmitAsync(credentials, challenge.Id, AcademyApi.AllPassed(challenge), ct);
+                xp += result.Xp;
+                achievements.AddRange(result.NewAchievements);
+                local.Synced.Add(challenge.Id);
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or UnauthorizedAccessException or TaskCanceledException)
+        {
+            local.Save();
+            return $"Couldn't sync to learnaspire.dev ({e.Message}). Your progress is saved here and will sync next time.";
+        }
+        local.Save();
+        var text = $"Synced {pending.Count} challenge(s) to {credentials.Login} on learnaspire.dev (+{xp} XP).";
+        return achievements.Count > 0 ? $"{text} New achievements: {string.Join(", ", achievements)}." : text;
+    }
+
+    public async Task<string> LoginAsync(Credentials credentials, CancellationToken ct = default)
+    {
+        credentials.Save();
+        var local = LocalProgress.Load();
+        local.Synced.Clear();
+        local.Save();
+        return $"Signed in as {credentials.Login}." + (await SyncAsync(ct) is { } note ? $"\n{note}" : "");
+    }
+
+    public static string Logout()
+    {
+        Credentials.Delete();
+        var local = LocalProgress.Load();
+        local.Synced.Clear();
+        local.Save();
+        return "Signed out. Your local progress is kept.";
     }
 
     public string FormatReport(Challenge challenge, GradeReport report)
@@ -190,7 +248,29 @@ public sealed class Academy(Catalog catalog, string workingDirectory)
         {
             text.Append($"{passed}/{report.Results.Count} checks passed. Fix the failures above and run `aspire-academy check` again.");
         }
+        if (report.SyncNote is { } note)
+        {
+            text.Append($"\n{note}");
+        }
         return text.ToString();
+    }
+
+    public async Task<string> StatusAsync(CancellationToken ct = default)
+    {
+        var text = Status();
+        if (Credentials.Load() is not { } credentials)
+        {
+            return $"{text}\nNot signed in. Run `aspire-academy login` to sync progress to learnaspire.dev.";
+        }
+        try
+        {
+            var me = await api.GetProfileAsync(credentials, ct);
+            return $"{text}\nSigned in as {credentials.Login}: level {me.GetProperty("level")}, {me.GetProperty("xp")} XP, {me.GetProperty("streak")}-day streak.";
+        }
+        catch (Exception e) when (e is HttpRequestException or UnauthorizedAccessException or TaskCanceledException)
+        {
+            return $"{text}\nSigned in as {credentials.Login}, but learnaspire.dev didn't answer ({e.Message}).";
+        }
     }
 
     public string Status()

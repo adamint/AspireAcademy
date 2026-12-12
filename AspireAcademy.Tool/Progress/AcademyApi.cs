@@ -1,0 +1,133 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AspireAcademy.Tool.Curriculum;
+
+namespace AspireAcademy.Tool.Progress;
+
+public sealed class Credentials
+{
+    public string Api { get; set; } = "";
+    public string Token { get; set; } = "";
+    public string Login { get; set; } = "";
+
+    static string FilePath => Path.Combine(LocalProgress.HomeDirectory, "auth.json");
+    static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    public static Credentials? Load()
+    {
+        try
+        {
+            return File.Exists(FilePath) ? JsonSerializer.Deserialize<Credentials>(File.ReadAllText(FilePath), JsonOptions) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(LocalProgress.HomeDirectory);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    public static void Delete() => File.Delete(FilePath);
+}
+
+// Talks to the learnaspire.dev API. Everything here is optional: the tool works offline and syncs later.
+public sealed class AcademyApi(HttpClient http)
+{
+    public static string DefaultBaseUrl =>
+        Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_API") is { Length: > 0 } overridden
+            ? overridden.TrimEnd('/')
+            : "https://api.learnaspire.dev";
+
+    public static string ToolVersion => typeof(AcademyApi).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+
+    public static AcademyApi Create() => new(new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+
+    public sealed record DeviceStart(string Code, string UserCode, string VerificationUri, int ExpiresIn, int Interval);
+    sealed record PollResult(string Status, string? Token, string? Login, string? Error);
+    public sealed record SyncResult(int Xp, List<string> NewAchievements, bool AlreadyDone);
+
+    public async Task<Credentials> LoginWithDeviceFlowAsync(string baseUrl, Action<DeviceStart> prompt, CancellationToken ct)
+    {
+        var start = await ReadAsync<DeviceStart>(await http.PostAsync($"{baseUrl}/auth/device/start", null, ct), ct);
+        prompt(start);
+        var interval = TimeSpan.FromSeconds(Math.Max(start.Interval, 5));
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(start.ExpiresIn);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(interval, ct);
+            using var response = await http.PostAsJsonAsync($"{baseUrl}/auth/device/poll", new { code = start.Code }, ct);
+            var poll = await response.Content.ReadFromJsonAsync<PollResult>(ct);
+            if (poll?.Status == "ok" && poll.Token is not null)
+            {
+                return new Credentials { Api = baseUrl, Token = poll.Token, Login = poll.Login ?? "" };
+            }
+            if (poll?.Error == "slow_down")
+            {
+                interval += TimeSpan.FromSeconds(5);
+            }
+            else if (poll?.Status != "pending")
+            {
+                throw new InvalidOperationException($"Sign-in failed: {poll?.Error ?? response.StatusCode.ToString()}.");
+            }
+        }
+        throw new TimeoutException("The sign-in code expired. Run `aspire-academy login` again.");
+    }
+
+    // Development-only shortcut that the API enables with Auth:AllowDevLogin.
+    public async Task<Credentials> DevLoginAsync(string baseUrl, string login, CancellationToken ct)
+    {
+        var result = await ReadAsync<PollResult>(await http.PostAsJsonAsync($"{baseUrl}/auth/dev", new { login }, ct), ct);
+        return new Credentials { Api = baseUrl, Token = result.Token!, Login = result.Login ?? login };
+    }
+
+    public async Task<SyncResult> SubmitAsync(Credentials credentials, string challengeId, IEnumerable<(string Id, bool Passed)> results, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{credentials.Api}/api/me/challenges/{Uri.EscapeDataString(challengeId)}/results")
+        {
+            Content = JsonContent.Create(new
+            {
+                results = results.Select(r => new { id = r.Id, passed = r.Passed }),
+                toolVersion = ToolVersion,
+            }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.Token);
+        return await ReadAsync<SyncResult>(await http.SendAsync(request, ct), ct);
+    }
+
+    public async Task<JsonElement> GetProfileAsync(Credentials credentials, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{credentials.Api}/api/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.Token);
+        return await ReadAsync<JsonElement>(await http.SendAsync(request, ct), ct);
+    }
+
+    static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
+    {
+        using (response)
+        {
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                throw new UnauthorizedAccessException("Your sign-in expired. Run `aspire-academy login` again.");
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new HttpRequestException($"{(int)response.StatusCode} from {response.RequestMessage?.RequestUri}: {await response.Content.ReadAsStringAsync(ct)}");
+            }
+            return (await response.Content.ReadFromJsonAsync<T>(ct))!;
+        }
+    }
+
+    // A challenge passed offline was graded the same way, so it's submitted as all checks passing.
+    public static IEnumerable<(string Id, bool Passed)> AllPassed(Challenge challenge) =>
+        new[] { "apphost", "builds" }.Concat(challenge.Checks.Select(c => c.Id)).Select(id => (id, true));
+}

@@ -27,7 +27,7 @@
     <!-- Shared request/result types. The rest of the runner is compiled inside the learner's check project. -->
     <Compile Include="../AspireAcademy.Grader.Runner/CheckModels.cs" Link="Grading/CheckModels.cs" />
     <EmbeddedResource Include="../AspireAcademy.Grader.Runner/*.cs" LogicalName="runner/%(Filename)%(Extension)" />
-    <None Include="../curriculum/**" Exclude="../curriculum/**/bin/**;../curriculum/**/obj/**;../curriculum/**/node_modules/**"
+    <None Include="../curriculum/**" Exclude="../curriculum/legacy/**;../curriculum/**/bin/**;../curriculum/**/obj/**;../curriculum/**/node_modules/**"
           LinkBase="curriculum" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

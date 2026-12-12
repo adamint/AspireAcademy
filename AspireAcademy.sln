@@ -9,8 +9,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspireAcademy.Api", "Aspire
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspireAcademy.ServiceDefaults", "AspireAcademy.ServiceDefaults\AspireAcademy.ServiceDefaults.csproj", "{A2A5D96C-668D-A5C0-558F-73AD7239A082}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspireAcademy.TestAppHost", "AspireAcademy.TestAppHost\AspireAcademy.TestAppHost.csproj", "{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}"
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspireAcademy.Tool", "AspireAcademy.Tool\AspireAcademy.Tool.csproj", "{F941EB0A-9DEE-4F2D-8BC0-FDD1C9C439F9}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspireAcademy.Tool.Tests", "AspireAcademy.Tool.Tests\AspireAcademy.Tool.Tests.csproj", "{F3B3C3B1-E3E0-4FD8-8903-672BE4E8283F}"
@@ -63,18 +61,6 @@ Global
 		{A2A5D96C-668D-A5C0-558F-73AD7239A082}.Release|x64.Build.0 = Release|Any CPU
 		{A2A5D96C-668D-A5C0-558F-73AD7239A082}.Release|x86.ActiveCfg = Release|Any CPU
 		{A2A5D96C-668D-A5C0-558F-73AD7239A082}.Release|x86.Build.0 = Release|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Debug|x64.Build.0 = Debug|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Debug|x86.Build.0 = Debug|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Release|Any CPU.Build.0 = Release|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Release|x64.ActiveCfg = Release|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Release|x64.Build.0 = Release|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Release|x86.ActiveCfg = Release|Any CPU
-		{61A239CE-6106-4AF8-9771-0A92E6DDFBC8}.Release|x86.Build.0 = Release|Any CPU
 		{F941EB0A-9DEE-4F2D-8BC0-FDD1C9C439F9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{F941EB0A-9DEE-4F2D-8BC0-FDD1C9C439F9}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F941EB0A-9DEE-4F2D-8BC0-FDD1C9C439F9}.Debug|x64.ActiveCfg = Debug|Any CPU

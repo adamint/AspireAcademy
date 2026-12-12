@@ -1,22 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="13.2.0" />
-    <PackageReference Include="Azure.AI.OpenAI" Version="2.1.0" />
-    <PackageReference Include="Azure.Identity" Version="1.13.2" />
-    <PackageReference Include="BCrypt.Net-Next" Version="4.1.0" />
+    <PackageReference Include="Aspire.Microsoft.Azure.Cosmos" Version="17.0.1" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.5" />
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0-preview.1.26104.118" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.5">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
   </ItemGroup>
 
@@ -25,8 +17,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Remove="Curriculum\**\*" />
-    <Content Include="Curriculum\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Same curriculum model the aspire-academy tool uses, so XP and checks can't drift apart. -->
+    <Compile Include="../AspireAcademy.Tool/Curriculum/Catalog.cs" Link="Content/Catalog.cs" />
+    <Compile Include="../AspireAcademy.Grader.Runner/CheckModels.cs" Link="Content/CheckModels.cs" />
+    <Content Include="../curriculum/**/*.yaml;../curriculum/**/*.md"
+             Exclude="../curriculum/legacy/**;../curriculum/tracks/*/app/**;../curriculum/tracks/*/challenges/*/solution/**;../curriculum/tracks/*/challenges/*/wrong/**;../curriculum/tracks/*/challenges/*/starter/**"
+             Link="curriculum/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

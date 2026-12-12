@@ -12,6 +12,8 @@ namespace AspireAcademy.Tool.Grading;
 public sealed record GradeReport(string ChallengeId, List<CheckResult> Results)
 {
     public bool Passed => Results.Count > 0 && Results.All(r => r.Passed);
+
+    public string? SyncNote { get; set; }
 }
 
 public sealed record AppHostProject(string ProjectPath, string AssemblyName, string AspireVersion);

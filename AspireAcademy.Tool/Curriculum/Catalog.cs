@@ -23,6 +23,7 @@ public sealed class Lesson
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public int Order { get; set; }
+    public int Xp { get; set; } = 20;
     public string? Challenge { get; set; }
     [YamlIgnore] public string Body { get; set; } = "";
 }
