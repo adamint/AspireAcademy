@@ -1,0 +1,65 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AspireAcademy.Grader.Runner;
+
+// One assertion from a challenge's checks list. Only the fields used by its Type are set.
+public sealed class CheckSpec
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "";
+    public string? Hint { get; set; }
+
+    public string? Resource { get; set; }
+    public string? Kind { get; set; }
+    public string? From { get; set; }
+    public string? To { get; set; }
+    public string? Scheme { get; set; }
+    public bool? External { get; set; }
+    public int? Port { get; set; }
+    public int? TargetPort { get; set; }
+    public string? Variable { get; set; }
+    public string? Value { get; set; }
+    public string? Contains { get; set; }
+    public bool? Secret { get; set; }
+    public string? Path { get; set; }
+    public int? Status { get; set; }
+    public string? Endpoint { get; set; }
+
+    [JsonIgnore]
+    public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http;
+}
+
+public static class CheckTypes
+{
+    public const string Resource = "resource";
+    public const string Reference = "reference";
+    public const string WaitsFor = "waitsFor";
+    public const string Endpoint = "endpoint";
+    public const string Env = "env";
+    public const string HealthCheck = "healthCheck";
+    public const string Parameter = "parameter";
+    public const string Healthy = "healthy";
+    public const string Http = "http";
+
+    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Healthy, Http];
+}
+
+public sealed class CheckRequest
+{
+    public List<CheckSpec> Checks { get; set; } = [];
+    public Dictionary<string, string> Parameters { get; set; } = [];
+    public int RuntimeTimeoutSeconds { get; set; } = 90;
+}
+
+public sealed record CheckResult(string Id, string Name, bool Passed, string? Message, string? Hint);
+
+public static class RunnerJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = true,
+    };
+}

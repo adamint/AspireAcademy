@@ -1,0 +1,107 @@
+using System.Text.Json;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace AspireAcademy.Grader.Runner;
+
+// Loads the learner's AppHost through Aspire.Hosting.Testing and evaluates the checks.
+public static class CheckRunner
+{
+    public static async Task<int> RunAsync(Type appHostEntryPoint, string requestPath, string resultsPath)
+    {
+        var request = JsonSerializer.Deserialize<CheckRequest>(await File.ReadAllTextAsync(requestPath), RunnerJson.Options)
+            ?? throw new InvalidOperationException("Empty check request.");
+
+        var args = request.Parameters.Select(p => $"Parameters:{p.Key}={p.Value}").ToArray();
+        var builder = await DistributedApplicationTestingBuilder.CreateAsync(
+            appHostEntryPoint,
+            args,
+            (options, _) => options.DisableDashboard = true,
+            CancellationToken.None);
+        builder.Services.AddLogging(logging => logging.ClearProviders());
+
+        var results = await EvaluateAsync(builder, request);
+        await File.WriteAllTextAsync(resultsPath, JsonSerializer.Serialize(results, RunnerJson.Options));
+        return 0;
+    }
+
+    public static async Task<List<CheckResult>> EvaluateAsync(IDistributedApplicationTestingBuilder builder, CheckRequest request)
+    {
+        var results = new List<CheckResult>();
+        await using var app = await builder.BuildAsync();
+        var model = app.Services.GetRequiredService<DistributedApplicationModel>();
+        var executionContext = app.Services.GetRequiredService<DistributedApplicationExecutionContext>();
+
+        foreach (var check in request.Checks.Where(c => !c.IsRuntime))
+        {
+            results.Add(await Assertions.EvaluateAsync(check, model, executionContext));
+        }
+
+        var runtimeChecks = request.Checks.Where(c => c.IsRuntime).ToList();
+        if (runtimeChecks.Count == 0)
+        {
+            return results;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
+        try
+        {
+            await app.StartAsync(cts.Token);
+        }
+        catch (Exception ex)
+        {
+            results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, $"The app didn't start: {ex.Message}")));
+            return results;
+        }
+
+        foreach (var check in runtimeChecks)
+        {
+            results.Add(await EvaluateRuntimeAsync(check, app, model, cts.Token));
+        }
+        return results;
+    }
+
+    static async Task<CheckResult> EvaluateRuntimeAsync(CheckSpec check, DistributedApplication app, DistributedApplicationModel model, CancellationToken ct)
+    {
+        if (Assertions.Find(model, check.Resource) is null)
+        {
+            return Assertions.Result(check, $"No resource named '{check.Resource}'.");
+        }
+        try
+        {
+            await app.ResourceNotifications.WaitForResourceHealthyAsync(check.Resource!, ct);
+            if (check.Type == CheckTypes.Healthy)
+            {
+                return Assertions.Result(check, null);
+            }
+
+            using var client = app.CreateHttpClient(check.Resource!, check.Endpoint);
+            using var response = await client.GetAsync(check.Path ?? "/", ct);
+            var expected = check.Status ?? 200;
+            if ((int)response.StatusCode != expected)
+            {
+                return Assertions.Result(check, $"GET {check.Path} on '{check.Resource}' returned {(int)response.StatusCode}, expected {expected}.");
+            }
+            if (check.Contains is not null)
+            {
+                var body = await response.Content.ReadAsStringAsync(ct);
+                if (!body.Contains(check.Contains, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Assertions.Result(check, $"GET {check.Path} on '{check.Resource}' didn't contain '{check.Contains}'.");
+                }
+            }
+            return Assertions.Result(check, null);
+        }
+        catch (OperationCanceledException)
+        {
+            return Assertions.Result(check, $"'{check.Resource}' didn't become healthy in time. Check its logs with `aspire run`.");
+        }
+        catch (Exception ex)
+        {
+            return Assertions.Result(check, $"{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+}

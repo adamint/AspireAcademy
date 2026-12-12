@@ -7,6 +7,41 @@ on:
     branches: [main]
 
 jobs:
+  tool:
+    name: aspire-academy tool
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Unit tests
+        run: dotnet test AspireAcademy.Tool.Tests --filter 'Category!=Challenges'
+
+      - name: Pack
+        run: dotnet pack AspireAcademy.Tool -o artifacts
+
+  challenges:
+    name: Challenges (solutions pass, wrong solutions fail)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Trust the dev certificate
+        run: dotnet dev-certs https --trust || true
+
+      - name: Verify every challenge
+        run: dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges' --logger 'console;verbosity=normal'
+
   backend-unit:
     name: Backend Unit Tests
     runs-on: ubuntu-latest

@@ -1,0 +1,211 @@
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+
+namespace AspireAcademy.Grader.Runner;
+
+// Evaluates app model assertions. Runtime assertions (healthy, http) live in CheckRunner.
+public static class Assertions
+{
+    public static async Task<CheckResult> EvaluateAsync(CheckSpec check, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext)
+    {
+        try
+        {
+            var failure = check.Type switch
+            {
+                CheckTypes.Resource => CheckResource(check, model),
+                CheckTypes.Reference => CheckRelationship(check, model, "Reference"),
+                CheckTypes.WaitsFor => CheckWaitsFor(check, model),
+                CheckTypes.Endpoint => CheckEndpoint(check, model),
+                CheckTypes.Env => await CheckEnvAsync(check, model, executionContext),
+                CheckTypes.HealthCheck => CheckHealthCheck(check, model),
+                CheckTypes.Parameter => CheckParameter(check, model),
+                _ => $"Unknown check type '{check.Type}'.",
+            };
+            return Result(check, failure);
+        }
+        catch (Exception ex)
+        {
+            return Result(check, $"Check threw {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    public static CheckResult Result(CheckSpec check, string? failure) =>
+        new(check.Id, check.Name, failure is null, failure, failure is null ? null : check.Hint);
+
+    static string? CheckResource(CheckSpec c, DistributedApplicationModel model)
+    {
+        var resource = Find(model, c.Resource);
+        if (resource is null)
+        {
+            return $"No resource named '{c.Resource}'. Found: {Names(model)}.";
+        }
+        if (c.Kind is not null && !IsKind(resource, c.Kind))
+        {
+            return $"'{c.Resource}' is a {resource.GetType().Name}, expected a {c.Kind} resource.";
+        }
+        return null;
+    }
+
+    static string? CheckRelationship(CheckSpec c, DistributedApplicationModel model, string type)
+    {
+        var from = Find(model, c.From);
+        if (from is null)
+        {
+            return $"No resource named '{c.From}'.";
+        }
+        var hasIt = from.Annotations.OfType<ResourceRelationshipAnnotation>()
+            .Any(a => a.Type == type && Matches(a.Resource, c.To));
+        return hasIt ? null : $"'{c.From}' doesn't reference '{c.To}'.";
+    }
+
+    static string? CheckWaitsFor(CheckSpec c, DistributedApplicationModel model)
+    {
+        var from = Find(model, c.From);
+        if (from is null)
+        {
+            return $"No resource named '{c.From}'.";
+        }
+        var waits = from.Annotations.OfType<WaitAnnotation>().Any(a => Matches(a.Resource, c.To));
+        return waits ? null : $"'{c.From}' doesn't wait for '{c.To}'.";
+    }
+
+    static string? CheckEndpoint(CheckSpec c, DistributedApplicationModel model)
+    {
+        var resource = Find(model, c.Resource);
+        if (resource is null)
+        {
+            return $"No resource named '{c.Resource}'.";
+        }
+        var endpoints = resource.Annotations.OfType<EndpointAnnotation>().ToList();
+        if (endpoints.Count == 0)
+        {
+            return $"'{c.Resource}' has no endpoints.";
+        }
+        var match = endpoints.FirstOrDefault(e =>
+            (c.Endpoint is null || string.Equals(e.Name, c.Endpoint, StringComparison.OrdinalIgnoreCase)) &&
+            (c.Scheme is null || string.Equals(e.UriScheme, c.Scheme, StringComparison.OrdinalIgnoreCase)) &&
+            (c.External is null || e.IsExternal == c.External) &&
+            (c.Port is null || e.Port == c.Port) &&
+            (c.TargetPort is null || e.TargetPort == c.TargetPort));
+        if (match is not null)
+        {
+            return null;
+        }
+        var found = string.Join(", ", endpoints.Select(e =>
+            $"{e.Name} ({e.UriScheme}{(e.IsExternal ? ", external" : "")}{(e.Port is { } p ? $", port {p}" : "")})"));
+        return $"'{c.Resource}' has no matching endpoint. Found: {found}.";
+    }
+
+    static async Task<string?> CheckEnvAsync(CheckSpec c, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext)
+    {
+        var resource = Find(model, c.Resource);
+        if (resource is null)
+        {
+            return $"No resource named '{c.Resource}'.";
+        }
+        if (resource is not IResourceWithEnvironment withEnv)
+        {
+            return $"'{c.Resource}' can't have environment variables.";
+        }
+        var value = await ResolveEnvironmentVariableAsync(withEnv, c.Variable!, executionContext);
+        if (value is null)
+        {
+            return $"'{c.Resource}' has no environment variable '{c.Variable}'.";
+        }
+        if (c.Value is not null && value != c.Value)
+        {
+            return $"'{c.Variable}' on '{c.Resource}' is '{value}', expected '{c.Value}'.";
+        }
+        if (c.Contains is not null && !value.Contains(c.Contains, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"'{c.Variable}' on '{c.Resource}' is '{value}', expected it to contain '{c.Contains}'.";
+        }
+        return null;
+    }
+
+    static string? CheckHealthCheck(CheckSpec c, DistributedApplicationModel model)
+    {
+        var resource = Find(model, c.Resource);
+        if (resource is null)
+        {
+            return $"No resource named '{c.Resource}'.";
+        }
+        return resource.Annotations.OfType<HealthCheckAnnotation>().Any()
+            ? null
+            : $"'{c.Resource}' has no health check.";
+    }
+
+    static string? CheckParameter(CheckSpec c, DistributedApplicationModel model)
+    {
+        var resource = Find(model, c.Resource);
+        if (resource is not ParameterResource parameter)
+        {
+            return resource is null
+                ? $"No parameter named '{c.Resource}'."
+                : $"'{c.Resource}' is a {resource.GetType().Name}, not a parameter.";
+        }
+        if (c.Secret is { } secret && parameter.Secret != secret)
+        {
+            return secret ? $"'{c.Resource}' should be a secret parameter." : $"'{c.Resource}' shouldn't be secret.";
+        }
+        return null;
+    }
+
+    // Runs the resource's environment callbacks without starting the app. Values that need
+    // allocated endpoints (connection strings, service URLs) come back as manifest expressions,
+    // for example "{cache.connectionString}", which keeps grading deterministic.
+    static async Task<string?> ResolveEnvironmentVariableAsync(IResourceWithEnvironment resource, string name, DistributedApplicationExecutionContext executionContext)
+    {
+        var env = new Dictionary<string, object>();
+        var context = new EnvironmentCallbackContext(executionContext, resource, env);
+        foreach (var callback in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
+        {
+            await callback.Callback(context);
+        }
+        if (!env.TryGetValue(name, out var value))
+        {
+            return null;
+        }
+        return value switch
+        {
+            string s => s,
+            ParameterResource p => await p.GetValueAsync(CancellationToken.None),
+            ReferenceExpression { ValueProviders.Count: 0 } e => e.Format,
+            ReferenceExpression e when e.ValueProviders.All(v => v is ParameterResource) =>
+                await e.GetValueAsync(CancellationToken.None),
+            IManifestExpressionProvider m => m.ValueExpression,
+            _ => value.ToString(),
+        };
+    }
+
+    public static IResource? Find(DistributedApplicationModel model, string? name) =>
+        model.Resources.FirstOrDefault(r => Matches(r, name));
+
+    static bool Matches(IResource resource, string? name) =>
+        string.Equals(resource.Name, name, StringComparison.OrdinalIgnoreCase);
+
+    // "redis" matches RedisResource, "container" matches anything deriving from ContainerResource,
+    // and "project" also matches DotnetProjectResource from AddDotnetProject.
+    static bool IsKind(IResource resource, string kind)
+    {
+        for (var type = resource.GetType(); type is not null; type = type.BaseType)
+        {
+            var name = type.Name.EndsWith("Resource", StringComparison.Ordinal) ? type.Name[..^"Resource".Length] : type.Name;
+            if (string.Equals(name, kind, StringComparison.OrdinalIgnoreCase) ||
+                (kind.Equals("project", StringComparison.OrdinalIgnoreCase) && name == "DotnetProject"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static string Names(DistributedApplicationModel model)
+    {
+        var names = model.Resources.Where(r => !r.IsHiddenForGrading()).Select(r => r.Name).ToList();
+        return names.Count == 0 ? "none" : string.Join(", ", names);
+    }
+
+    static bool IsHiddenForGrading(this IResource resource) =>
+        resource.Name.StartsWith("__", StringComparison.Ordinal) || resource.Name.EndsWith("-rebuilder", StringComparison.Ordinal);
+}

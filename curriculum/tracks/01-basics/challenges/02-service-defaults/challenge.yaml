@@ -1,0 +1,50 @@
+id: basics-service-defaults
+title: Add ServiceDefaults and health checks
+order: 2
+xp: 150
+summary: Give both services telemetry, resilience and health endpoints, and let Aspire watch their health.
+lesson: 03-service-defaults
+task: |
+  Your services run under Aspire now, but Aspire can't tell whether they're actually healthy, and they don't send it any telemetry.
+
+  1. Add a `Bazaar.ServiceDefaults` project and reference it from `Bazaar.Api` and `Bazaar.Web`.
+  2. Call `builder.AddServiceDefaults()` and `app.MapDefaultEndpoints()` in both services.
+  3. In the AppHost, give `api` and `web` an HTTP health check on `/health`.
+
+  Run `aspire run`. Both resources should show as Healthy, and logs and traces start showing up in the dashboard.
+hints:
+  - "`dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults` creates the project. Then `dotnet add Bazaar.Api reference Bazaar.ServiceDefaults` (and the same for Web)."
+  - "`MapDefaultEndpoints()` maps `/health` and `/alive`, but only in Development. Aspire runs your services with the Development launch profile, so that's fine locally."
+  - "In AppHost.cs, chain `.WithHttpHealthCheck(\"/health\")` onto both project resources."
+docs:
+  - title: Service defaults
+    url: https://aspire.dev/fundamentals/service-defaults/
+  - title: Health checks
+    url: https://aspire.dev/fundamentals/health-checks/
+checks:
+  - id: api-health-check
+    name: The api resource has a health check
+    type: healthCheck
+    resource: api
+    hint: Chain .WithHttpHealthCheck("/health") onto the api resource.
+  - id: web-health-check
+    name: The web resource has a health check
+    type: healthCheck
+    resource: web
+    hint: Chain .WithHttpHealthCheck("/health") onto the web resource.
+  - id: api-healthy
+    name: The API starts and reports healthy
+    type: healthy
+    resource: api
+    hint: Make sure Bazaar.Api calls builder.AddServiceDefaults() and app.MapDefaultEndpoints().
+  - id: api-health-endpoint
+    name: The API serves /health
+    type: http
+    resource: api
+    path: /health
+    hint: app.MapDefaultEndpoints() in Bazaar.Api maps /health.
+  - id: web-healthy
+    name: The web app starts and reports healthy
+    type: healthy
+    resource: web
+    hint: Make sure Bazaar.Web calls builder.AddServiceDefaults() and app.MapDefaultEndpoints().

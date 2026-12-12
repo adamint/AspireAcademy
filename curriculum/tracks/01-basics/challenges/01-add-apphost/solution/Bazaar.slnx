@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Bazaar.Api/Bazaar.Api.csproj" />
+  <Project Path="Bazaar.AppHost/Bazaar.AppHost.csproj" />
+  <Project Path="Bazaar.Web/Bazaar.Web.csproj" />
+</Solution>

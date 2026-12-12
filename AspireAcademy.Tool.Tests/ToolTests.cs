@@ -1,0 +1,211 @@
+extern alias tool;
+
+using tool::AspireAcademy.Tool;
+using tool::AspireAcademy.Tool.Curriculum;
+using tool::AspireAcademy.Tool.Grading;
+using tool::AspireAcademy.Tool.Workspace;
+
+namespace AspireAcademy.Tool.Tests;
+
+public static class Repo
+{
+    public static string Curriculum
+    {
+        get
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            {
+                var path = Path.Combine(dir.FullName, "curriculum");
+                if (File.Exists(Path.Combine(path, "tracks.yaml")))
+                {
+                    return path;
+                }
+            }
+            throw new InvalidOperationException("curriculum/ not found");
+        }
+    }
+
+    public static string TempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "aspire-academy-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+}
+
+public class CatalogTests
+{
+    [Fact]
+    public void EveryChallengeIsWellFormed()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        Assert.NotEmpty(catalog.Challenges);
+        Assert.Equal(catalog.Challenges.Count(), catalog.Challenges.Select(c => c.Id).Distinct().Count());
+
+        foreach (var challenge in catalog.Challenges)
+        {
+            Assert.True(Directory.Exists(challenge.SolutionDirectory), $"{challenge.Id} has no solution/");
+            Assert.NotEmpty(challenge.WrongDirectories);
+            Assert.NotEmpty(challenge.Hints);
+            Assert.NotNull(catalog.FindLesson(challenge));
+            Assert.All(challenge.Checks, check =>
+            {
+                Assert.False(string.IsNullOrWhiteSpace(check.Id));
+                Assert.False(string.IsNullOrWhiteSpace(check.Name));
+                Assert.Contains(check.Type, tool::AspireAcademy.Grader.Runner.CheckTypes.All);
+            });
+        }
+    }
+
+    [Fact]
+    public void SplitsFrontmatter()
+    {
+        var (frontmatter, body) = Catalog.SplitFrontmatter("---\ntitle: Hi\n---\n\nBody");
+        Assert.Equal("title: Hi", frontmatter);
+        Assert.Equal("\nBody", body);
+    }
+}
+
+public class MaterializerTests
+{
+    [Fact]
+    public void StarterIncludesEarlierSolutionsButNotItsOwn()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var second = catalog.FindChallenge("basics-service-defaults")!;
+        var dir = Repo.TempDir();
+
+        Materializer.Starter(second, dir);
+
+        Assert.True(File.Exists(Path.Combine(dir, "Bazaar.AppHost", "AppHost.cs")));
+        Assert.False(Directory.Exists(Path.Combine(dir, "Bazaar.ServiceDefaults")));
+
+        Materializer.Solution(second, dir);
+        Assert.True(Directory.Exists(Path.Combine(dir, "Bazaar.ServiceDefaults")));
+    }
+
+    [Fact]
+    public void StartCreatesWorkspaceThenSwitchesWithoutTouchingCode()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var cwd = Repo.TempDir();
+        var academy = new Academy(catalog, cwd);
+
+        var (ok, _) = academy.Start("basics-add-apphost", null, reset: false);
+        Assert.True(ok);
+        var root = Path.Combine(cwd, LearnerWorkspace.DefaultFolder);
+        Assert.Equal("basics-add-apphost", LearnerWorkspace.Find(root)!.ChallengeId);
+
+        var program = Path.Combine(root, "Bazaar.Api", "Program.cs");
+        File.WriteAllText(program, "// mine");
+        var inside = new Academy(catalog, root);
+        Assert.True(inside.Start("basics-service-defaults", null, reset: false).Ok);
+        Assert.Equal("// mine", File.ReadAllText(program));
+        Assert.Equal("basics-service-defaults", inside.CurrentChallenge!.Id);
+
+        Assert.True(inside.Start("basics-service-defaults", null, reset: true).Ok);
+        Assert.NotEqual("// mine", File.ReadAllText(program));
+        Assert.True(File.Exists(Path.Combine(root, "Bazaar.AppHost", "AppHost.cs")));
+    }
+
+    [Fact]
+    public void StartRefusesNonEmptyFolder()
+    {
+        var cwd = Repo.TempDir();
+        Directory.CreateDirectory(Path.Combine(cwd, "bazaar"));
+        File.WriteAllText(Path.Combine(cwd, "bazaar", "x.txt"), "");
+        var (ok, message) = new Academy(Catalog.Load(Repo.Curriculum), cwd).Start("basics-add-apphost", null, reset: false);
+        Assert.False(ok);
+        Assert.Contains("isn't an Aspire Academy workspace", message);
+    }
+}
+
+public class AppHostLocatorTests
+{
+    static string Write(string dir, string name, string xml)
+    {
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, name);
+        File.WriteAllText(path, xml);
+        return path;
+    }
+
+    [Fact]
+    public void ReadsPackageStyleAppHost()
+    {
+        var path = Write(Repo.TempDir(), "My.AppHost.csproj",
+            """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" /></ItemGroup></Project>""");
+        var appHost = AppHostLocator.TryRead(path)!;
+        Assert.Equal("17.0.1", appHost.AspireVersion);
+        Assert.Equal("My.AppHost", appHost.AssemblyName);
+    }
+
+    [Fact]
+    public void ReadsSdkStyleAppHost()
+    {
+        var path = Write(Repo.TempDir(), "Old.csproj",
+            """<Project Sdk="Aspire.AppHost.Sdk/13.5.4"><PropertyGroup><AssemblyName>Custom</AssemblyName></PropertyGroup></Project>""");
+        var appHost = AppHostLocator.TryRead(path)!;
+        Assert.Equal("13.5.4", appHost.AspireVersion);
+        Assert.Equal("Custom", appHost.AssemblyName);
+    }
+
+    [Fact]
+    public void ReadsCentralPackageVersion()
+    {
+        var root = Repo.TempDir();
+        Write(root, "Directory.Packages.props",
+            """<Project><ItemGroup><PackageVersion Include="Aspire.Hosting.AppHost" Version="17.1.0" /></ItemGroup></Project>""");
+        var path = Write(Path.Combine(root, "src", "AppHost"), "AppHost.csproj",
+            """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Aspire.Hosting.AppHost" /></ItemGroup></Project>""");
+        Assert.Equal("17.1.0", AppHostLocator.TryRead(path)!.AspireVersion);
+    }
+
+    [Fact]
+    public void IgnoresOtherProjectsAndBuildOutput()
+    {
+        var root = Repo.TempDir();
+        Write(Path.Combine(root, "Api"), "Api.csproj", """<Project Sdk="Microsoft.NET.Sdk.Web" />""");
+        Write(Path.Combine(root, "AppHost", "bin"), "Copy.csproj",
+            """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" /></ItemGroup></Project>""");
+        Assert.Empty(AppHostLocator.Find(root));
+    }
+
+    [Fact]
+    public async Task MissingAppHostFailsWithHint()
+    {
+        var challenge = Catalog.Load(Repo.Curriculum).FindChallenge("basics-add-apphost")!;
+        var report = await ChallengeGrader.GradeAsync(challenge, Repo.TempDir());
+        var result = Assert.Single(report.Results);
+        Assert.False(result.Passed);
+        Assert.Contains("aspire", result.Hint);
+    }
+
+    [Fact]
+    public void SummarizesBuildErrors()
+    {
+        var output = """
+            Restore complete
+            /w/AppHost.cs(3,1): error CS0103: The name 'buildr' does not exist in the current context [/w/AppHost.csproj]
+            /w/AppHost.cs(3,1): error CS0103: The name 'buildr' does not exist in the current context [/w/AppHost.csproj]
+            """;
+        Assert.Equal("/w/AppHost.cs(3,1): error CS0103: The name 'buildr' does not exist in the current context", ChallengeGrader.SummarizeBuildErrors(output));
+    }
+}
+
+// Slow: builds and starts every reference and wrong solution. Run with --filter Category=Challenges.
+[Trait("Category", "Challenges")]
+public class ChallengeVerificationTests
+{
+    public static TheoryData<string> ChallengeIds() => [.. Catalog.Load(Repo.Curriculum).Challenges.Select(c => c.Id)];
+
+    [Theory]
+    [MemberData(nameof(ChallengeIds))]
+    public async Task SolutionPassesAndWrongSolutionsFail(string id)
+    {
+        var challenge = Catalog.Load(Repo.Curriculum).FindChallenge(id)!;
+        var outcomes = await Verifier.VerifyAsync(challenge);
+        Assert.All(outcomes, o => Assert.True(o.Ok,
+            $"{o.Variant} expected {(o.ExpectedPass ? "pass" : "fail")}: {string.Join("; ", o.Report.Results.Select(r => $"{r.Id}={r.Passed} {r.Message}"))}"));
+    }
+}

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AspireAcademy.Tool</RootNamespace>
+    <AssemblyName>aspire-academy</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <!-- Starter apps ship .gitignore files. -->
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <ToolCommandName>aspire-academy</ToolCommandName>
+    <PackageId>AspireAcademy.Tool</PackageId>
+    <Version>0.1.0</Version>
+    <Description>Aspire Academy: practical Aspire challenges, a local grader and an MCP server for your AI client.</Description>
+    <Authors>Aspire Academy contributors</Authors>
+    <PackageProjectUrl>https://learnaspire.dev</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/adamint/AspireAcademy</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.5" />
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Shared request/result types. The rest of the runner is compiled inside the learner's check project. -->
+    <Compile Include="../AspireAcademy.Grader.Runner/CheckModels.cs" Link="Grading/CheckModels.cs" />
+    <EmbeddedResource Include="../AspireAcademy.Grader.Runner/*.cs" LogicalName="runner/%(Filename)%(Extension)" />
+    <None Include="../curriculum/**" Exclude="../curriculum/**/bin/**;../curriculum/**/obj/**;../curriculum/**/node_modules/**"
+          LinkBase="curriculum" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

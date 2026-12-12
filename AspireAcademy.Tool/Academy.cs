@@ -1,0 +1,219 @@
+using System.Text;
+using AspireAcademy.Tool.Curriculum;
+using AspireAcademy.Tool.Grading;
+using AspireAcademy.Tool.Progress;
+using AspireAcademy.Tool.Workspace;
+
+namespace AspireAcademy.Tool;
+
+// Everything the CLI and the MCP server can do. Methods return plain text so both can share it.
+public sealed class Academy(Catalog catalog, string workingDirectory)
+{
+    public Catalog Catalog => catalog;
+
+    public LearnerWorkspace? Workspace => LearnerWorkspace.Find(workingDirectory);
+
+    public Challenge? CurrentChallenge =>
+        Workspace?.ChallengeId is { } id ? catalog.FindChallenge(id) : null;
+
+    public string List()
+    {
+        var progress = LocalProgress.Load();
+        var current = CurrentChallenge?.Id;
+        var text = new StringBuilder();
+        foreach (var track in catalog.Tracks.Where(t => t.Challenges.Count > 0))
+        {
+            text.AppendLine($"{track.Order}. {track.Title}");
+            foreach (var c in track.Challenges)
+            {
+                var mark = progress.Passed.ContainsKey(c.Id) ? "[x]" : "[ ]";
+                var here = c.Id == current ? "  <- current" : "";
+                text.AppendLine($"   {mark} {c.Id,-28} {c.Title} ({c.Xp} XP){here}");
+            }
+            text.AppendLine();
+        }
+        text.Append("Start one with: aspire-academy start <id>");
+        return text.ToString();
+    }
+
+    public (bool Ok, string Message) Start(string id, string? directory, bool reset)
+    {
+        var challenge = catalog.FindChallenge(id);
+        if (challenge is null)
+        {
+            return (false, $"Unknown challenge '{id}'. Run `aspire-academy list` to see them.");
+        }
+
+        var workspace = directory is null ? Workspace : LearnerWorkspace.Find(Path.GetFullPath(directory));
+        if (workspace is not null && !reset)
+        {
+            workspace.ChallengeId = challenge.Id;
+            workspace.Save();
+            return (true, $"""
+                Switched {workspace.Root} to '{challenge.Id}'. Your code is unchanged.
+                To start from this challenge's starter code instead, run: aspire-academy start {challenge.Id} --reset
+
+                {Task(challenge)}
+                """);
+        }
+
+        var root = workspace?.Root ?? Path.GetFullPath(directory ?? Path.Combine(workingDirectory, LearnerWorkspace.DefaultFolder));
+        if (workspace is null && Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
+        {
+            return (false, $"{root} already exists and isn't an Aspire Academy workspace. Pass --dir to pick another folder.");
+        }
+        if (workspace is not null)
+        {
+            Materializer.Clear(root);
+        }
+        Materializer.Starter(challenge, root);
+        new LearnerWorkspace { Root = root, ChallengeId = challenge.Id }.Save();
+        return (true, $"""
+            Created {root} with the starter for '{challenge.Id}'.
+            cd {Path.GetRelativePath(workingDirectory, root)}
+
+            {Task(challenge)}
+            """);
+    }
+
+    public string Task(Challenge challenge)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"# {challenge.Title}");
+        text.AppendLine();
+        text.AppendLine(challenge.Task.Trim());
+        text.AppendLine();
+        text.AppendLine("Checks:");
+        foreach (var check in challenge.Checks)
+        {
+            text.AppendLine($"- {check.Name}");
+        }
+        if (catalog.FindLesson(challenge) is { } lesson)
+        {
+            text.AppendLine();
+            text.AppendLine($"Lesson: {Catalog.LessonUrl(challenge.Track, lesson)}");
+        }
+        text.AppendLine();
+        text.Append("When you're ready, run: aspire-academy check");
+        return text.ToString();
+    }
+
+    public string Lesson(Challenge challenge) =>
+        catalog.FindLesson(challenge) is { } lesson
+            ? $"# {lesson.Title}\n\n{lesson.Body}\n\nOnline: {Catalog.LessonUrl(challenge.Track, lesson)}"
+            : "This challenge has no lesson.";
+
+    public string Hint(Challenge challenge, int? number)
+    {
+        if (challenge.Hints.Count == 0)
+        {
+            return "This challenge has no hints.";
+        }
+        var progress = LocalProgress.Load();
+        int shown;
+        if (number is { } n)
+        {
+            shown = Math.Clamp(n, 1, challenge.Hints.Count);
+        }
+        else
+        {
+            shown = progress.RevealNextHint(challenge.Id, challenge.Hints.Count);
+            progress.Save();
+        }
+        var text = new StringBuilder();
+        for (var i = 0; i < shown; i++)
+        {
+            text.AppendLine($"Hint {i + 1}/{challenge.Hints.Count}: {challenge.Hints[i].Trim()}");
+        }
+        if (shown < challenge.Hints.Count)
+        {
+            text.Append("Run `aspire-academy hint` again for the next one.");
+        }
+        return text.ToString().TrimEnd();
+    }
+
+    public string Docs(Challenge challenge)
+    {
+        var text = new StringBuilder();
+        if (catalog.FindLesson(challenge) is { } lesson)
+        {
+            text.AppendLine($"- Lesson: {lesson.Title}: {Catalog.LessonUrl(challenge.Track, lesson)}");
+        }
+        foreach (var doc in challenge.Docs)
+        {
+            text.AppendLine($"- {doc.Title}: {doc.Url}");
+        }
+        return text.Length == 0 ? "No links for this challenge." : text.ToString().TrimEnd();
+    }
+
+    public async Task<GradeReport> CheckAsync(Challenge challenge, string root, Action<string>? progress = null, CancellationToken ct = default)
+    {
+        var report = await ChallengeGrader.GradeAsync(challenge, root, progress, ct);
+        if (report.Passed)
+        {
+            var local = LocalProgress.Load();
+            local.MarkPassed(challenge.Id);
+            local.Save();
+        }
+        return report;
+    }
+
+    public string FormatReport(Challenge challenge, GradeReport report)
+    {
+        var text = new StringBuilder();
+        foreach (var r in report.Results)
+        {
+            text.AppendLine($"{(r.Passed ? "PASS" : "FAIL")}  {r.Name}");
+            if (!r.Passed)
+            {
+                foreach (var line in (r.Message ?? "").Split('\n'))
+                {
+                    text.AppendLine($"      {line}");
+                }
+                if (r.Hint is not null)
+                {
+                    text.AppendLine($"      Hint: {r.Hint.Trim()}");
+                }
+            }
+        }
+        text.AppendLine();
+        var passed = report.Results.Count(r => r.Passed);
+        if (report.Passed)
+        {
+            text.Append($"All {passed} checks passed. '{challenge.Id}' is done (+{challenge.Xp} XP).");
+            if (catalog.Next(challenge) is { } next)
+            {
+                text.Append($"\nNext up: aspire-academy start {next.Id}");
+            }
+        }
+        else
+        {
+            text.Append($"{passed}/{report.Results.Count} checks passed. Fix the failures above and run `aspire-academy check` again.");
+        }
+        return text.ToString();
+    }
+
+    public string Status()
+    {
+        var progress = LocalProgress.Load();
+        var all = catalog.Challenges.ToList();
+        var done = all.Where(c => progress.Passed.ContainsKey(c.Id)).ToList();
+        var text = new StringBuilder();
+        text.AppendLine($"Challenges passed: {done.Count}/{all.Count} ({done.Sum(c => c.Xp)} XP on this machine)");
+        if (Workspace is { } ws)
+        {
+            text.AppendLine($"Workspace: {ws.Root}");
+            text.AppendLine($"Current challenge: {CurrentChallenge?.Id ?? "none"}");
+        }
+        else
+        {
+            text.AppendLine("Not in a workspace. Start one with `aspire-academy start <id>`.");
+        }
+        var next = all.FirstOrDefault(c => !progress.Passed.ContainsKey(c.Id));
+        if (next is not null)
+        {
+            text.Append($"Next unfinished challenge: {next.Id} ({next.Title})");
+        }
+        return text.ToString().TrimEnd();
+    }
+}

@@ -1,0 +1,7 @@
+# Tracks in learning order. Every track builds on the same Bazaar app.
+tracks:
+  - id: basics
+    order: 1
+    title: Add Aspire to an existing app
+    summary: Take Bazaar, a plain two-service .NET app, and turn it into an Aspire app with an AppHost, ServiceDefaults, service discovery and parameters.
+    folder: 01-basics

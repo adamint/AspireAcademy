@@ -1,0 +1,48 @@
+id: basics-service-discovery
+title: Replace the hardcoded API URL
+order: 3
+xp: 150
+summary: Connect the web app to the API with a reference and service discovery instead of a hardcoded URL.
+lesson: 04-service-discovery
+task: |
+  `Bazaar.Web` still finds the API through `ApiBaseUrl` in its appsettings.json. That breaks as soon as the API runs on a different port, in a container, or in the cloud.
+
+  1. In the AppHost, give `web` a reference to `api`, and make `web` wait for `api` to be healthy before it starts.
+  2. In `Bazaar.Web`, point the HTTP client at `https+http://api` and delete `ApiBaseUrl`.
+
+  Run `aspire run` and open the web app. The products still load, and the dashboard shows the trace going from web to api.
+hints:
+  - "`.WithReference(api)` injects the API's URLs into web as configuration (`services__api__http__0` and friends)."
+  - "`.WaitFor(api)` keeps web from starting until api reports healthy, so the first request doesn't fail."
+  - "ServiceDefaults already turned on service discovery for every HttpClient. A base address of `https+http://api` means \"the api resource, preferring HTTPS\"."
+docs:
+  - title: Service discovery
+    url: https://aspire.dev/fundamentals/service-discovery/
+  - title: Health checks and WaitFor
+    url: https://aspire.dev/fundamentals/health-checks/
+checks:
+  - id: web-references-api
+    name: web references api
+    type: reference
+    from: web
+    to: api
+    hint: Chain .WithReference(api) onto the web resource.
+  - id: web-waits-for-api
+    name: web waits for api
+    type: waitsFor
+    from: web
+    to: api
+    hint: Chain .WaitFor(api) onto the web resource.
+  - id: web-gets-api-url
+    name: web receives the API's URL through configuration
+    type: env
+    resource: web
+    variable: services__api__http__0
+    hint: .WithReference(api) is what sets this variable.
+  - id: web-shows-products
+    name: The web app loads products from the API
+    type: http
+    resource: web
+    path: /
+    contains: Walnut desk organizer
+    hint: Set the HTTP client's BaseAddress to new Uri("https+http://api") in Bazaar.Web/Program.cs.

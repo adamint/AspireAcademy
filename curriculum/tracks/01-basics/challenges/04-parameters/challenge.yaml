@@ -1,0 +1,44 @@
+id: basics-parameters
+title: Configure the store name with a parameter
+order: 4
+xp: 150
+summary: Move a setting into an AppHost parameter so each environment can set it without code changes.
+lesson: 05-parameters
+task: |
+  Every Bazaar deployment wants its own store name. Right now it's whatever `Store:Name` happens to be in the web app's config, with "Bazaar" as the fallback.
+
+  1. Add a parameter named `store-name` to the AppHost.
+  2. Pass it to `web` as the `Store__Name` environment variable.
+  3. Give it a local value in the AppHost's appsettings.json under `Parameters`.
+
+  Run `aspire run`, change the value, and restart. The page title follows it.
+hints:
+  - "`var storeName = builder.AddParameter(\"store-name\");` reads its value from configuration key `Parameters:store-name`."
+  - "`.WithEnvironment(\"Store__Name\", storeName)` on web. The double underscore becomes `Store:Name` in .NET configuration."
+  - "Without a value the dashboard asks you for one. Put `\"Parameters\": { \"store-name\": \"Bazaar\" }` in Bazaar.AppHost/appsettings.json to skip that."
+docs:
+  - title: External parameters
+    url: https://aspire.dev/fundamentals/external-parameters/
+parameters:
+  store-name: Grader Test Market
+checks:
+  - id: store-name-parameter
+    name: The AppHost has a store-name parameter
+    type: parameter
+    resource: store-name
+    secret: false
+    hint: Add builder.AddParameter("store-name"). It isn't a secret, so leave secret off.
+  - id: web-gets-store-name
+    name: web gets the parameter as Store__Name
+    type: env
+    resource: web
+    variable: Store__Name
+    value: Grader Test Market
+    hint: Chain .WithEnvironment("Store__Name", storeName) onto the web resource.
+  - id: web-shows-store-name
+    name: The web page shows the configured store name
+    type: http
+    resource: web
+    path: /
+    contains: Grader Test Market
+    hint: Bazaar.Web reads Store:Name, which is what Store__Name maps to.
