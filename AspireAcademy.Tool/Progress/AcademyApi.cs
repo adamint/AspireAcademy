@@ -50,7 +50,13 @@ public sealed class AcademyApi(HttpClient http)
 
     public static string ToolVersion => typeof(AcademyApi).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
-    public static AcademyApi Create() => new(new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+    public static AcademyApi Create()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // Cloudflare's browser integrity check blocks requests without a User-Agent.
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"aspire-academy/{ToolVersion}");
+        return new(http);
+    }
 
     public sealed record DeviceStart(string Code, string UserCode, string VerificationUri, int ExpiresIn, int Interval);
     sealed record PollResult(string Status, string? Token, string? Login, string? Error);

@@ -1,115 +1,28 @@
 ---
 name: adversarial-tester
-description: "Runs adversarial testing against the live app to find bugs and broken flows. USE FOR: breaking things deliberately, stress testing UI flows, finding edge cases, testing error handling, verifying XSS/injection protection, double-click prevention, refresh resilience. DO NOT USE FOR: writing new features (use add-feature skill), structured E2E test suites (use add-e2e-tests skill)."
+description: "Runs adversarial testing against a local Aspire Academy (aspire run) to find bugs and broken flows. USE FOR: deliberately breaking sign-in, progress, quiz and result submission, XP and leaderboards, CORS, rate limits, and the aspire-academy CLI. DO NOT USE FOR: writing features (use add-feature) or routine smoke tests (use add-e2e-tests)."
 ---
 
-# Skill: Adversarial Tester
+# Adversarial testing
 
-## When to use
-After any feature is added or bug is fixed, run this adversarial testing process to find what's still broken. Think like a user who clicks everything, enters garbage, refreshes at wrong times, and tries to break things.
+Start the app with `aspire run`. Locally the API allows dev login (`POST /auth/dev {"login":"..."}`), which returns a token.
 
-## Process
+## Things to try
 
-### 1. Start the app
-Ensure `aspire run` is running with all resources healthy. **Do NOT delete the postgres data volume.**
+API (use curl with `Authorization: Bearer <token>`):
+- Submit challenge results for a challenge that doesn't exist, with extra checks, with no checks, or with all checks failing. XP should only come from a real pass, once.
+- Complete the same lesson twice, or in parallel. XP should be awarded once.
+- Submit a quiz with the wrong number of answers, out-of-range answers, or repeat a passed quiz.
+- Use an expired, malformed or unsigned token. Expect 401, not 500.
+- Call `/auth/github/start` with a `returnTo` on another origin. Expect 400.
+- Send a CORS preflight from an origin that isn't the site. It shouldn't be allowed.
+- Hammer `/auth/*` and check you get 429s.
 
-**NEVER mock API responses** (e.g. `playwright-cli route` with `--body`). If the API isn't running, restart it with `aspire start`. All testing must hit the real backend.
+Site (Playwright or a browser):
+- Sign out mid-flow, refresh on every page, double-click "Mark complete".
+- Check lesson and quiz pages never ship quiz answers.
 
-### 2. Register a fresh user via Playwright
-```csharp
-var page = await fixture.NewPageAsync();
-await E2EHelpers.RegisterUser(page, $"adversary_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
-```
+CLI:
+- `aspire-academy check` outside a workspace, with a broken AppHost, offline, and signed out. Each should fail with a clear message.
 
-### 3. Try to break every page
-
-For EACH page, do these adversarial tests:
-
-**General (every page):**
-- Refresh the page → should not lose state or crash
-- Navigate away and back → should still work
-- Open in new tab → should work (auth from localStorage)
-- Resize to mobile width → should not break layout
-
-**Forms:**
-- Submit empty → should show validation (not 500)
-- Submit with XSS payload (`<script>alert(1)</script>`) → should be escaped
-- Submit with SQL injection (`'; DROP TABLE users;--`) → should be rejected
-- Double-click submit → should not submit twice
-- Submit then immediately navigate away → should not crash
-
-**Buttons:**
-- Click while loading → should be disabled
-- Click rapidly 10 times → should only trigger once
-- Right-click → should not break anything
-
-**Navigation:**
-- Type invalid URL directly → should show 404
-- Navigate to locked content → should show locked state or redirect
-- Use browser back/forward → should work correctly
-- Click sidebar items rapidly → should not crash
-
-**Data:**
-- Complete same lesson twice → should not double-award XP
-- Submit quiz without answering → should show validation
-- Submit challenge with empty code → should show error
-- Answer quiz correctly → must show "Correct!" (not "Incorrect")
-- Answer quiz wrong → must show "Incorrect" (not "Correct!")
-
-### 4. Write Playwright tests for EVERY adversarial scenario
-
-```csharp
-[Trait("Category", "E2E")]
-[Collection("E2E")]
-public class AdversarialTests(AppHostPlaywrightFixture fixture)
-{
-    [Fact]
-    public async Task DoubleClickMarkComplete_NoError()
-    {
-        var page = await fixture.NewPageAsync();
-        await E2EHelpers.RegisterUser(page, $"adv_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
-        // Navigate to lesson, click mark complete twice rapidly
-        var btn = page.GetByTestId("mark-complete-btn");
-        await btn.ClickAsync();
-        await btn.ClickAsync(); // should not error
-        await Assertions.Expect(btn).ToBeDisabledAsync(new() { Timeout = 5_000 });
-    }
-
-    [Fact]
-    public async Task XSSInUsername_Escaped()
-    {
-        var page = await fixture.NewPageAsync();
-        await page.GotoAsync(fixture.WebBaseUrl + "/register");
-        await page.FillAsync("[name='username']", "<script>alert(1)</script>");
-        // ... verify no script execution
-    }
-}
-```
-
-### 5. For every failure: fix the app, then add the test
-
-If an adversarial test reveals a bug:
-1. Fix the bug in the application code
-2. Keep the test (it prevents regression)
-3. The test should PASS after the fix
-
-### 6. Report findings
-
-After each adversarial session, document:
-- Total scenarios tested
-- Bugs found (with severity)
-- Bugs fixed
-- Tests added
-- Remaining known issues
-
-## Key adversarial scenarios to always check
-- [ ] Correct quiz answer shows "Correct!" (not "Incorrect")
-- [ ] Wrong quiz answer shows "Incorrect" (not "Correct!")
-- [ ] Mark Complete twice → no error
-- [ ] Submit empty form → validation (not 500)
-- [ ] XSS in any text field → escaped
-- [ ] Locked content → can't submit (403 handled gracefully)
-- [ ] Expired JWT → redirected to login (not 500)
-- [ ] Code challenge Run → actual compilation result (not workload error)
-- [ ] Refresh any page → state preserved
-- [ ] All buttons disabled during API calls
+Write a failing test for each real bug you find (`AspireAcademy.Api.Tests`, `AspireAcademy.Tool.Tests` or `site/tests`), then fix it.

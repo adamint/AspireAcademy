@@ -1,0 +1,32 @@
+name: Release tool
+
+# Push a tag like tool-v0.2.0 to publish that version of the aspire-academy tool to nuget.org.
+# Needs the NUGET_API_KEY secret.
+
+on:
+  push:
+    tags: ['tool-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test
+        run: dotnet test AspireAcademy.Tool.Tests --filter 'Category!=Challenges'
+
+      - name: Pack
+        run: dotnet pack AspireAcademy.Tool -c Release -o artifacts -p:Version="${GITHUB_REF_NAME#tool-v}"
+
+      - name: Push
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}

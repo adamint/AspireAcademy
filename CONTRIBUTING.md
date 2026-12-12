@@ -92,6 +92,12 @@ A track can have a `quiz.yaml`. Keep quizzes for things a challenge can't check,
 
 Run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build of the tool at your edits.
 
+## Deploying
+
+`deploy/deploy.sh` deploys everything and is safe to rerun. It checks the subscription and secrets, sets up Cloudflare (SSL, a rate limit, AI crawler blocking), runs `aspire deploy` for the API and Cosmos DB, checks the API is capped at one replica, puts `api.learnaspire.dev` behind Cloudflare, deploys the site to Static Web Apps, smoke checks both and binds the custom domains. The comments at the top list the secrets it needs.
+
+The Deploy workflow runs the same script after CI passes on `main`, once the `DEPLOY_ENABLED` variable is `true`. To publish the tool, push a `tool-v<version>` tag.
+
 ## Style
 
 - It's "Aspire", never ".NET Aspire". Aspire is polyglot, so keep copy language-neutral where you can.

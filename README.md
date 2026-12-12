@@ -81,7 +81,7 @@ aspire run
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, signing in locally and how the code is laid out.
 
-Auto-deploy is paused while the relaunch is in progress.
+Production runs on Azure Container Apps (the API, scaled to zero when idle), Cosmos DB's free tier and Static Web Apps, behind Cloudflare. `deploy/deploy.sh` does the whole deploy, and the Deploy workflow runs it after CI passes on `main`.
 
 ## License
 

@@ -1,0 +1,65 @@
+name: Deploy
+
+# Deploys main after CI passes, or on demand. Turn it on by setting the repository variable
+# DEPLOY_ENABLED to true once these are configured:
+#   variables: AZURE_CLIENT_ID, AZURE_TENANT_ID (an app registration with a federated
+#     credential for this repo's `production` environment, Contributor and User Access
+#     Administrator on the subscription)
+#   secrets: GH_OAUTH_CLIENT_ID, GH_OAUTH_CLIENT_SECRET, ACADEMY_JWT_KEY, CLOUDFLARE_API_TOKEN
+# deploy/deploy.sh has the details for each one.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the Aspire CLI
+        run: |
+          curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.1
+          echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: 29044b50-b4c6-4dc7-8a17-cad69868132a
+
+      - name: Deploy
+        run: deploy/deploy.sh
+        env:
+          GITHUB_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
+          ACADEMY_JWT_KEY: ${{ secrets.ACADEMY_JWT_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
