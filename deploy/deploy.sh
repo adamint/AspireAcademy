@@ -34,8 +34,13 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 WORKDIR=$(mktemp -d)
 DEPLOYER_RULE_ADDED=false
+ASPIRE_DEPLOY_STARTED=false
+INGRESS_RESTRICTED=false
 cleanup() {
-  if $DEPLOYER_RULE_ADDED; then
+  if $ASPIRE_DEPLOY_STARTED && ! $INGRESS_RESTRICTED; then
+    echo "Reapplying the API's Cloudflare-only ingress before exiting" >&2
+    restrict_ingress false || echo "warning: api may be reachable without Cloudflare; rerun deploy/deploy.sh" >&2
+  elif $DEPLOYER_RULE_ADDED; then
     az containerapp ingress access-restriction remove -n api -g "$RESOURCE_GROUP" \
       --rule-name deployer -o none 2>/dev/null \
       || echo "warning: remove the 'deployer' access restriction on api by hand" >&2
@@ -102,9 +107,16 @@ cf_record() {
 # cf_rule PHASE RULE_JSON: replaces the rule with the same ref in the phase entrypoint and
 # leaves any other rules alone.
 cf_rule() {
-  local phase=$1 rule=$2 current rules
-  current=$(cf GET "/zones/$CF_ZONE_ID/rulesets/phases/$phase/entrypoint" 2>/dev/null \
-    || echo '{"result":{"rules":[]}}')
+  local phase=$1 rule=$2 current rules code
+  # The PUT below replaces the whole phase, so a failed read must stop the script, not look like an
+  # empty phase. Only a 404 (no entrypoint yet) means there's nothing to keep.
+  code=$(curl -sS -o "$WORKDIR/ruleset.json" -w '%{http_code}' \
+    -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF_API/zones/$CF_ZONE_ID/rulesets/phases/$phase/entrypoint")
+  case "$code" in
+    200) current=$(cat "$WORKDIR/ruleset.json") ;;
+    404) current='{"result":{"rules":[]}}' ;;
+    *) die "couldn't read Cloudflare $phase rules (HTTP $code): $(cat "$WORKDIR/ruleset.json")" ;;
+  esac
   rules=$(jq -c --argjson rule "$rule" \
     '[(.result.rules // [])[] | select(.ref != $rule.ref) | del(.version, .last_updated)] + [$rule]' \
     <<<"$current")
@@ -165,7 +177,42 @@ echo "Static Web Apps host: $SWA_HOST"
 # The default hostname stays allowed so the site works before and during the DNS move.
 CORS_ORIGINS="https://$APEX_DOMAIN,https://$WWW_DOMAIN,https://$SWA_HOST"
 
+# Only Cloudflare (plus this machine, for the smoke checks) may reach the API directly, so nobody
+# can go around the rate limit or spoof CF-Connecting-IP, which the API's own rate limiter keys
+# on. `aspire deploy` drops these rules, so they go back on right after it, and the exit trap
+# reapplies them if the script dies in between.
+restrict_ingress() {
+  local allow_deployer=$1 current_rules index=0 wanted=" " range stale
+  current_rules=$(az containerapp ingress access-restriction list -n api -g "$RESOURCE_GROUP" -o json)
+  set_restriction() {
+    if [[ "$(jq -r --arg n "$1" '.[] | select(.name == $n) | .ipAddressRange' <<<"$current_rules")" != "$2" ]]; then
+      az containerapp ingress access-restriction set -n api -g "$RESOURCE_GROUP" \
+        --rule-name "$1" --ip-address "$2" --action Allow -o none
+    fi
+  }
+  for range in $CF_RANGES; do
+    index=$((index + 1))
+    set_restriction "cloudflare-$index" "$range"
+    wanted+="cloudflare-$index "
+  done
+  if $allow_deployer; then
+    DEPLOYER_RULE_ADDED=true
+    set_restriction deployer "$DEPLOYER_IP/32"
+    wanted+="deployer "
+  fi
+  for stale in $(jq -r '.[].name' <<<"$current_rules"); do
+    [[ "$wanted" == *" $stale "* ]] && continue
+    az containerapp ingress access-restriction remove -n api -g "$RESOURCE_GROUP" --rule-name "$stale" -o none
+  done
+  echo "  $index Cloudflare ranges allowed"
+}
+
+CF_RANGES=$(curl -sS "$CF_API/ips" | jq -r '.result.ipv4_cidrs[]')
+[[ -n "$CF_RANGES" ]] || die "couldn't fetch Cloudflare's IP ranges"
+DEPLOYER_IP=$(curl -sS https://api.ipify.org)
+
 step "Deploying the API and Cosmos DB with Aspire"
+ASPIRE_DEPLOY_STARTED=true
 # --clear-cache keeps Aspire from saving these secrets in its local deployment state, and
 # from deploying a stale cached value after one of them is rotated.
 env Azure__SubscriptionId="$SUBSCRIPTION_ID" Azure__ResourceGroup="$RESOURCE_GROUP" \
@@ -175,6 +222,10 @@ env Azure__SubscriptionId="$SUBSCRIPTION_ID" Azure__ResourceGroup="$RESOURCE_GRO
   "Parameters__github-client-secret=$GITHUB_CLIENT_SECRET" \
   "Parameters__cors-origins=$CORS_ORIGINS" \
   aspire deploy --apphost apphost.cs --non-interactive --clear-cache --nologo
+
+step "Limiting API ingress to Cloudflare's IP ranges"
+restrict_ingress true
+INGRESS_RESTRICTED=true
 
 step "Checking the API's replica limits"
 # The AppHost sets 0-1. A portal edit or a changed Aspire default would quietly undo that,
@@ -240,36 +291,6 @@ if [[ "$bound_cert" != */certificates/"$API_CERT_NAME" ]]; then
   $bound || die "couldn't bind $API_DOMAIN: $(cat "$WORKDIR/bind.log")"
 fi
 cf_record CNAME "$API_DOMAIN" "$API_FQDN" true
-
-# Only Cloudflare (plus this machine, for the smoke checks) may reach the API directly, so
-# nobody can go around the rate limit or spoof CF-Connecting-IP, which the API's own rate
-# limiter keys on.
-step "Limiting API ingress to Cloudflare's IP ranges"
-cf_ranges=$(curl -sS "$CF_API/ips" | jq -r '.result.ipv4_cidrs[]')
-[[ -n "$cf_ranges" ]] || die "couldn't fetch Cloudflare's IP ranges"
-deployer_ip=$(curl -sS https://api.ipify.org)
-current_rules=$(az containerapp ingress access-restriction list -n api -g "$RESOURCE_GROUP" -o json)
-set_restriction() {
-  local name=$1 range=$2
-  if [[ "$(jq -r --arg n "$name" '.[] | select(.name == $n) | .ipAddressRange' <<<"$current_rules")" != "$range" ]]; then
-    az containerapp ingress access-restriction set -n api -g "$RESOURCE_GROUP" \
-      --rule-name "$name" --ip-address "$range" --action Allow -o none
-  fi
-}
-index=0
-wanted=" deployer "
-for range in $cf_ranges; do
-  index=$((index + 1))
-  set_restriction "cloudflare-$index" "$range"
-  wanted+="cloudflare-$index "
-done
-DEPLOYER_RULE_ADDED=true
-set_restriction deployer "$deployer_ip/32"
-for stale in $(jq -r '.[].name' <<<"$current_rules"); do
-  [[ "$wanted" == *" $stale "* ]] && continue
-  az containerapp ingress access-restriction remove -n api -g "$RESOURCE_GROUP" --rule-name "$stale" -o none
-done
-echo "  $index Cloudflare ranges allowed"
 
 step "Building the site against https://$API_DOMAIN"
 (cd site && npm ci --no-audit --no-fund && PUBLIC_API_URL="https://$API_DOMAIN" npm run build)

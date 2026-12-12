@@ -97,8 +97,15 @@ public static class Assertions
         {
             return $"No resource named '{c.From}'.";
         }
-        var waits = from.Annotations.OfType<WaitAnnotation>().Any(a => Matches(a.Resource, c.To));
-        return waits ? null : $"'{c.From}' doesn't wait for '{c.To}'.";
+        var waits = from.Annotations.OfType<WaitAnnotation>().Where(a => Matches(a.Resource, c.To)).ToList();
+        if (waits.Count == 0)
+        {
+            return $"'{c.From}' doesn't wait for '{c.To}'.";
+        }
+        // WaitForCompletion on a long-running service (a broker, a database) means never starting.
+        return waits.Any(a => a.WaitType == WaitType.WaitUntilHealthy)
+            ? null
+            : $"'{c.From}' waits for '{c.To}' to finish, not to be ready. Use WaitFor, not WaitForCompletion.";
     }
 
     static string? CheckEndpoint(CheckSpec c, DistributedApplicationModel model)

@@ -158,6 +158,11 @@ public sealed class Catalog
             .Select(dir =>
             {
                 var challenge = Yaml.Deserialize<Challenge>(File.ReadAllText(Path.Combine(dir, "challenge.yaml")));
+                // Ids become folder names (verify, check projects), so keep them to plain slugs.
+                if (!System.Text.RegularExpressions.Regex.IsMatch(challenge.Id ?? "", "^[a-z0-9][a-z0-9-]*$"))
+                {
+                    throw new InvalidDataException($"Challenge id '{challenge.Id}' in {dir} must be lowercase letters, digits and dashes.");
+                }
                 challenge.Track = track;
                 challenge.Directory = dir;
                 return challenge;

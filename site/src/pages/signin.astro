@@ -11,9 +11,14 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 
   const params = new URLSearchParams(location.hash.slice(1));
   const token = params.get('token');
+  const nonce = new URLSearchParams(location.search).get('nonce');
+  const expected = sessionStorage.getItem('aspire-academy-nonce');
+  sessionStorage.removeItem('aspire-academy-nonce');
   const status = document.querySelector('[data-signin-status]')!;
   history.replaceState(null, '', location.pathname);
-  if (token) {
+  if (token && (!nonce || nonce !== expected)) {
+    status.textContent = "This sign-in link didn't start in this tab, so it was ignored. Sign in from the header.";
+  } else if (token) {
     setToken(token);
     const returnTo = sessionStorage.getItem('aspire-academy-return');
     sessionStorage.removeItem('aspire-academy-return');

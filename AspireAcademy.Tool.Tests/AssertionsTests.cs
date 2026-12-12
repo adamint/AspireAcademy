@@ -56,6 +56,39 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task WaitingForCompletionIsNotWaitingForReady()
+    {
+        var results = await Evaluate(b =>
+        {
+            var cache = b.AddRedis("cache");
+            b.AddContainer("web", "nginx").WaitForCompletion(cache);
+        }, new CheckSpec { Id = "d", Type = "waitsFor", From = "web", To = "cache" });
+
+        Assert.False(results[0].Passed);
+        Assert.Contains("WaitForCompletion", results[0].Message);
+    }
+
+    [Fact]
+    public async Task RuntimeChecksDontReuseTheLearnersData()
+    {
+        var builder = DistributedApplicationTestingBuilder.Create([], (options, _) =>
+        {
+            options.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name;
+            options.DisableDashboard = true;
+        });
+        builder.AddRedis("cache").WithDataVolume().WithLifetime(ContainerLifetime.Persistent).WithBindMount("./conf", "/usr/local/etc/redis");
+        await using var app = await builder.BuildAsync();
+        var model = app.Services.GetRequiredService<DistributedApplicationModel>();
+
+        CheckRunner.IsolateFromLearnerData(model);
+
+        var cache = model.Resources.Single(r => r.Name == "cache");
+        Assert.Equal(ContainerLifetime.Session, Assert.Single(cache.Annotations.OfType<ContainerLifetimeAnnotation>()).Lifetime);
+        var mount = Assert.Single(cache.Annotations.OfType<ContainerMountAnnotation>());
+        Assert.Equal(ContainerMountType.BindMount, mount.Type);
+    }
+
+    [Fact]
     public async Task FailingChecksExplainWhy()
     {
         var results = await Evaluate(b => b.AddContainer("web", "nginx").WithHttpEndpoint(targetPort: 80),

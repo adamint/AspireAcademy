@@ -27,15 +27,8 @@ public sealed class Credentials
         }
     }
 
-    public void Save()
-    {
-        Directory.CreateDirectory(LocalProgress.HomeDirectory);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-    }
+    // The token is only ever readable by you: the temp file is created owner-only, then moved into place.
+    public void Save() => LocalProgress.WriteAtomically(FilePath, JsonSerializer.Serialize(this, JsonOptions), ownerOnly: true);
 
     public static void Delete() => File.Delete(FilePath);
 }
@@ -60,7 +53,8 @@ public sealed class AcademyApi(HttpClient http)
 
     public sealed record DeviceStart(string Code, string UserCode, string VerificationUri, int ExpiresIn, int Interval);
     sealed record PollResult(string Status, string? Token, string? Login, string? Error);
-    public sealed record SyncResult(int Xp, List<string> NewAchievements, bool AlreadyDone);
+    public sealed record SyncResult(int Xp, List<string> NewAchievements, bool AlreadyDone, SyncProfile? Profile);
+    public sealed record SyncProfile(List<string> Challenges);
 
     public async Task<Credentials> LoginWithDeviceFlowAsync(string baseUrl, Action<DeviceStart> prompt, CancellationToken ct)
     {
@@ -71,8 +65,26 @@ public sealed class AcademyApi(HttpClient http)
         while (DateTimeOffset.UtcNow < deadline)
         {
             await Task.Delay(interval, ct);
-            using var response = await http.PostAsJsonAsync($"{baseUrl}/auth/device/poll", new { code = start.Code }, ct);
-            var poll = await response.Content.ReadFromJsonAsync<PollResult>(ct);
+            PollResult? poll;
+            HttpStatusCode statusCode;
+            try
+            {
+                using var response = await http.PostAsJsonAsync($"{baseUrl}/auth/device/poll", new { code = start.Code }, ct);
+                statusCode = response.StatusCode;
+                if (statusCode == HttpStatusCode.TooManyRequests || (int)statusCode >= 500)
+                {
+                    interval += TimeSpan.FromSeconds(5);
+                    continue;
+                }
+                poll = response.IsSuccessStatusCode || statusCode == HttpStatusCode.BadRequest
+                    ? await response.Content.ReadFromJsonAsync<PollResult>(ct)
+                    : null;
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or TaskCanceledException or JsonException)
+            {
+                // A dropped connection or a slow cold start shouldn't end sign-in. Try again until the code expires.
+                continue;
+            }
             if (poll?.Status == "ok" && poll.Token is not null)
             {
                 return new Credentials { Api = baseUrl, Token = poll.Token, Login = poll.Login ?? "" };
@@ -83,7 +95,7 @@ public sealed class AcademyApi(HttpClient http)
             }
             else if (poll?.Status != "pending")
             {
-                throw new InvalidOperationException($"Sign-in failed: {poll?.Error ?? response.StatusCode.ToString()}.");
+                throw new InvalidOperationException($"Sign-in failed: {poll?.Error ?? statusCode.ToString()}.");
             }
         }
         throw new TimeoutException("The sign-in code expired. Run `aspire-academy login` again.");

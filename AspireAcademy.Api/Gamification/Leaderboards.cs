@@ -21,6 +21,12 @@ public sealed class LeaderboardService(IAcademyStore store, TimeProvider time, I
         return stale ? await ComputeAsync(period, ct) : board!;
     }
 
+    public async Task RefreshAllAsync(CancellationToken ct = default)
+    {
+        await ComputeAsync(Weekly, ct);
+        await ComputeAsync(AllTime, ct);
+    }
+
     public async Task<LeaderboardDoc> ComputeAsync(string period, CancellationToken ct = default)
     {
         var now = time.GetUtcNow();

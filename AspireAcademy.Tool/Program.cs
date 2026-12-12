@@ -100,7 +100,7 @@ switch (args[0])
             Console.WriteLine(await academy.LoginAsync(credentials));
             return 0;
         }
-        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or TimeoutException or UnauthorizedAccessException)
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or TaskCanceledException or System.Text.Json.JsonException)
         {
             return Fail($"Sign-in failed: {e.Message}");
         }

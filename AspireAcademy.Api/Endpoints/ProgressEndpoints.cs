@@ -48,16 +48,26 @@ public static class ProgressEndpoints
             var results = quiz.Questions.Select((q, i) => new QuizAnswer(answers[i] == q.Answer, q.Answer, q.Explanation)).ToList();
             var correct = results.Count(r => r.Correct);
             var passed = quiz.IsPassing(correct);
-            if (!passed || principal.Identity?.IsAuthenticated != true || await store.GetUserAsync(principal.UserId(), ct) is null)
+            var unrewarded = Results.Ok(new { Correct = correct, Total = results.Count, Passed = passed, Results = results, Award = (object?)null });
+            if (!passed || principal.Identity?.IsAuthenticated != true)
             {
-                return Results.Ok(new { Correct = correct, Total = results.Count, Passed = passed, Results = results, Award = (object?)null });
+                return unrewarded;
             }
             Award award = null!;
-            var user = await store.UpdateUserAsync(principal.UserId(), u =>
+            UserDoc user;
+            try
             {
-                award = Progression.CompleteQuiz(u!, content, quizId, time.GetUtcNow());
-                return u!;
-            }, ct);
+                user = await store.UpdateUserAsync(principal.UserId(), u =>
+                {
+                    var existing = u ?? throw new UserGoneException();
+                    award = Progression.CompleteQuiz(existing, content, quizId, time.GetUtcNow());
+                    return existing;
+                }, ct);
+            }
+            catch (UserGoneException)
+            {
+                return unrewarded;
+            }
             return Results.Ok(new
             {
                 Correct = correct,
@@ -73,23 +83,31 @@ public static class ProgressEndpoints
         me.MapGet("/", async (ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, CancellationToken ct) =>
             await store.GetUserAsync(principal.UserId(), ct) is { } user ? Results.Ok(Profile(user, time)) : Results.NotFound());
 
-        me.MapPut("/settings", async (Settings body, ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, CancellationToken ct) =>
+        me.MapPut("/settings", async (Settings body, ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, LeaderboardService leaderboards, CancellationToken ct) =>
         {
-            if (await store.GetUserAsync(principal.UserId(), ct) is null)
+            UserDoc user;
+            try
+            {
+                user = await store.UpdateUserAsync(principal.UserId(), u =>
+                {
+                    var existing = u ?? throw new UserGoneException();
+                    existing.HideFromLeaderboard = body.HideFromLeaderboard;
+                    return existing;
+                }, ct);
+            }
+            catch (UserGoneException)
             {
                 return Results.NotFound();
             }
-            var user = await store.UpdateUserAsync(principal.UserId(), u =>
-            {
-                u!.HideFromLeaderboard = body.HideFromLeaderboard;
-                return u;
-            }, ct);
+            // Hiding takes effect on the public boards right away, not at the next refresh.
+            await leaderboards.RefreshAllAsync(ct);
             return Results.Ok(Profile(user, time));
         });
 
-        me.MapDelete("/", async (ClaimsPrincipal principal, IAcademyStore store, CancellationToken ct) =>
+        me.MapDelete("/", async (ClaimsPrincipal principal, IAcademyStore store, LeaderboardService leaderboards, CancellationToken ct) =>
         {
             await store.DeleteUserAsync(principal.UserId(), ct);
+            await leaderboards.RefreshAllAsync(ct);
             return Results.NoContent();
         });
 
@@ -128,16 +146,22 @@ public static class ProgressEndpoints
 
     static async Task<IResult> ApplyAsync(ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, Func<UserDoc, DateTimeOffset, Award> apply, CancellationToken ct)
     {
-        if (await store.GetUserAsync(principal.UserId(), ct) is null)
+        Award award = null!;
+        UserDoc user;
+        try
+        {
+            user = await store.UpdateUserAsync(principal.UserId(), u =>
+            {
+                // A signed-in user whose account was deleted. Don't recreate it.
+                var existing = u ?? throw new UserGoneException();
+                award = apply(existing, time.GetUtcNow());
+                return existing;
+            }, ct);
+        }
+        catch (UserGoneException)
         {
             return Results.NotFound();
         }
-        Award award = null!;
-        var user = await store.UpdateUserAsync(principal.UserId(), u =>
-        {
-            award = apply(u!, time.GetUtcNow());
-            return u!;
-        }, ct);
         return Results.Ok(new { award.Xp, award.NewAchievements, award.AlreadyDone, Profile = Profile(user, time) });
     }
 
@@ -164,6 +188,8 @@ public static class ProgressEndpoints
             user.Achievements,
         };
     }
+
+    sealed class UserGoneException : Exception;
 
     public sealed record Settings(bool HideFromLeaderboard);
     public sealed record SubmittedCheck(string Id, bool Passed);

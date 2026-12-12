@@ -7,13 +7,13 @@ lesson: 02-python-service
 mode: run
 task: |
   1. Add `Aspire.Hosting.Python` version `17.0.1` to `Bazaar.AppHost`.
-  2. Register the provided `../recommendations` project as `recommendations` with `AddUvicornApp`. The ASGI entry point is `main:app`. Use uv, and add an HTTP endpoint that passes its port to Uvicorn through `UVICORN_PORT`. Keep the endpoint internal.
+  2. Register the provided `../recommendations` project as `recommendations` with `AddUvicornApp`. The ASGI entry point is `main:app`. Use uv. `AddUvicornApp` already declares its HTTP endpoint; keep it internal.
   3. Have `api` reference and wait for `recommendations`. If you add an HTTP health check, the service responds at `/health`.
   4. In `Bazaar.Api`, register an HTTP client with the base address `https+http://recommendations`. Add a GET route at `/recommendations` that calls the same route on the Python service and returns its JSON.
   5. With Python and uv available, run `aspire run`. Open the API's dashboard URL and append `/recommendations`. You should see `{"productIds":[2,4]}`.
   6. Run `aspire-academy check`. It checks the AppHost wiring without starting Python or uv.
 hints:
-  - Uvicorn reads UVICORN_PORT. Pass that name as the env argument of WithHttpEndpoint; you don't need to pick a fixed port.
+  - AddUvicornApp already gives the service an http endpoint and passes the port to Uvicorn. Don't add another one.
   - The API calls the Python service. Add WithReference(recommendations) to api, not the other way around.
   - Bazaar.Api already calls AddServiceDefaults(), so a client registered through AddHttpClient can resolve the logical name.
 docs:
@@ -45,4 +45,4 @@ checks:
     endpoint: http
     scheme: http
     external: false
-    hint: Call WithHttpEndpoint on recommendations and don't mark it external.
+    hint: Register recommendations with AddUvicornApp, which declares its http endpoint, and don't mark it external.

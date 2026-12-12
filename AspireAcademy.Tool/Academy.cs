@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text;
 using AspireAcademy.Tool.Curriculum;
 using AspireAcademy.Tool.Grading;
@@ -48,12 +49,13 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
             return (false, $"Unknown challenge '{id}'. Run `aspire-academy list` to see them.");
         }
 
-        var workspace = directory is null ? Workspace : LearnerWorkspace.Find(Path.GetFullPath(directory));
+        var workspace = directory is null ? Workspace : LearnerWorkspace.At(Path.GetFullPath(directory, workingDirectory));
         if (workspace is not null && !reset)
         {
+            var newTrack = catalog.FindChallenge(workspace.ChallengeId ?? "")?.Track != challenge.Track;
             workspace.ChallengeId = challenge.Id;
             workspace.Save();
-            var (added, differing) = Materializer.AddProvidedFiles(challenge, workspace.Root);
+            var (added, differing) = Materializer.AddProvidedFiles(challenge, workspace.Root, newTrack);
             var provided = new StringBuilder();
             if (added.Count > 0)
             {
@@ -71,7 +73,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
                 """);
         }
 
-        var root = workspace?.Root ?? Path.GetFullPath(directory ?? Path.Combine(workingDirectory, LearnerWorkspace.DefaultFolder));
+        var root = workspace?.Root ?? Path.GetFullPath(directory ?? LearnerWorkspace.DefaultFolder, workingDirectory);
         if (workspace is null && Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
         {
             return (false, $"{root} already exists and isn't an Aspire Academy workspace. Pass --dir to pick another folder.");
@@ -188,6 +190,9 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
         var xp = 0;
         var achievements = new List<string>();
+        var synced = new List<string>();
+        var rejected = new List<string>();
+        string? error = null;
         try
         {
             foreach (var challenge in pending)
@@ -195,17 +200,45 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
                 var result = await api.SubmitAsync(credentials, challenge.Id, AcademyApi.AllPassed(challenge), ct);
                 xp += result.Xp;
                 achievements.AddRange(result.NewAchievements);
-                local.Synced.Add(challenge.Id);
+                // Only the server's verdict counts. If it changed the checks since this version of the tool, the pass doesn't count yet.
+                if (result.Profile?.Challenges.Contains(challenge.Id) ?? (result.Xp > 0 || result.AlreadyDone))
+                {
+                    synced.Add(challenge.Id);
+                }
+                else
+                {
+                    rejected.Add(challenge.Id);
+                }
             }
         }
-        catch (Exception e) when (e is HttpRequestException or UnauthorizedAccessException or TaskCanceledException)
+        catch (Exception e) when (e is HttpRequestException or UnauthorizedAccessException or TaskCanceledException or JsonException)
         {
-            local.Save();
-            return $"Couldn't sync to learnaspire.dev ({e.Message}). Your progress is saved here and will sync next time.";
+            error = e.Message;
         }
-        local.Save();
-        var text = $"Synced {pending.Count} challenge(s) to {credentials.Login} on learnaspire.dev (+{xp} XP).";
-        return achievements.Count > 0 ? $"{text} New achievements: {string.Join(", ", achievements)}." : text;
+
+        // Another process (the MCP server, say) may have saved progress while we were on the network, so merge into the latest file.
+        if (synced.Count > 0)
+        {
+            var latest = LocalProgress.Load();
+            latest.Synced.UnionWith(synced);
+            latest.Save();
+        }
+
+        var lines = new List<string>();
+        if (synced.Count > 0)
+        {
+            var text = $"Synced {synced.Count} challenge(s) to {credentials.Login} on learnaspire.dev (+{xp} XP).";
+            lines.Add(achievements.Count > 0 ? $"{text} New achievements: {string.Join(", ", achievements)}." : text);
+        }
+        if (rejected.Count > 0)
+        {
+            lines.Add($"learnaspire.dev didn't count {string.Join(", ", rejected)} as passed. Its checks may have changed: update with `dotnet tool update -g AspireAcademy.Tool` and run `aspire-academy check` again.");
+        }
+        if (error is not null)
+        {
+            lines.Add($"Couldn't sync to learnaspire.dev ({error}). Your progress is saved here and will sync next time.");
+        }
+        return lines.Count > 0 ? string.Join(Environment.NewLine, lines) : null;
     }
 
     public async Task<string> LoginAsync(Credentials credentials, CancellationToken ct = default)

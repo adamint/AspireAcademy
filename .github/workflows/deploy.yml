@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -33,30 +34,52 @@ jobs:
     environment: production
     timeout-minutes: 90
     steps:
+      # Runs queue behind each other, so a slow CI run for an older commit can finish after a newer
+      # one. Only deploy what's still the head of main.
+      - name: Skip if main has moved on
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$SHA" ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA isn't the head of main ($head) anymore, so skipping it."
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.current.outputs.deploy == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: actions/setup-dotnet@v4
+        if: steps.current.outputs.deploy == 'true'
         with:
           dotnet-version: '10.0.x'
 
       - uses: actions/setup-node@v4
+        if: steps.current.outputs.deploy == 'true'
         with:
           node-version: '24'
 
       - name: Install the Aspire CLI
+        if: steps.current.outputs.deploy == 'true'
         run: |
           curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.1
           echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
 
       - uses: azure/login@v2
+        if: steps.current.outputs.deploy == 'true'
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: 29044b50-b4c6-4dc7-8a17-cad69868132a
 
       - name: Deploy
+        if: steps.current.outputs.deploy == 'true'
         run: deploy/deploy.sh
         env:
           GITHUB_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}

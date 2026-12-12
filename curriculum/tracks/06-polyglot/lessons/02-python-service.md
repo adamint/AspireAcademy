@@ -12,13 +12,7 @@ Install [`Aspire.Hosting.Python`](https://aspire.dev/integrations/frameworks/pyt
 
 The included `pyproject.toml` declares FastAPI and Uvicorn. You'll need uv and Python 3.11 through 3.14. Choose uv in the AppHost so Aspire can install the dependencies into the project's environment and run Uvicorn there. You don't have to activate a virtual environment before running Aspire.
 
-Unlike the Vite resource, this service needs you to declare its HTTP endpoint. Uvicorn reads `UVICORN_PORT`:
-
-```csharp
-.WithHttpEndpoint(env: "UVICORN_PORT")
-```
-
-That gives the process and Aspire's proxy the same port assignment without hardcoding one in `main.py`. The catalog API is the caller, so leave the Python endpoint internal. You can add a health check at `/health` so the API waits until the service can answer HTTP, not just until its process starts.
+`AddUvicornApp` declares an `http` endpoint for you and passes its port to Uvicorn, so there's no port to hardcode in `main.py` and no `WithHttpEndpoint` to add. The catalog API is the caller, so leave the Python endpoint internal: don't call `WithExternalHttpEndpoints` on it. You can add a health check at `/health` so the API waits until the service can answer HTTP, not just until its process starts.
 
 ## Call it from the catalog API
 

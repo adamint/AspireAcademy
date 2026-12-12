@@ -49,7 +49,6 @@ const messaging = await builder.addRabbitMQ('messaging');
 const recommendations = await builder
   .addUvicornApp('recommendations', '../recommendations', 'main:app')
   .withUv()
-  .withHttpEndpoint({ env: 'UVICORN_PORT' })
   .withHttpHealthCheck('/health');
 
 const api = await builder.addDotnetProject('api', '../Bazaar.Api/Bazaar.Api.csproj')

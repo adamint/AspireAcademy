@@ -11,7 +11,6 @@ var messaging = builder.AddRabbitMQ("messaging");
 
 var recommendations = builder.AddUvicornApp("recommendations", "../recommendations", "main:app")
     .WithUv()
-    .WithHttpEndpoint(env: "UVICORN_PORT")
     .WithHttpHealthCheck("/health");
 
 var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")

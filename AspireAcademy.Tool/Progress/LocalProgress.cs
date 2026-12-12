@@ -33,10 +33,30 @@ public sealed class LocalProgress
         }
     }
 
-    public void Save()
+    // The CLI and the MCP server can run at once, so a reader must never see a half-written file.
+    public void Save() => WriteAtomically(FilePath, JsonSerializer.Serialize(this, JsonOptions), ownerOnly: false);
+
+    internal static void WriteAtomically(string path, string contents, bool ownerOnly)
     {
-        Directory.CreateDirectory(HomeDirectory);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (ownerOnly && !OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+        try
+        {
+            using (var writer = new StreamWriter(temp, System.Text.Encoding.UTF8, options))
+            {
+                writer.Write(contents);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
     }
 
     // Returns true the first time a challenge passes.

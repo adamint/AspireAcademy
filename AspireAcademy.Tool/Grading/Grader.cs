@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,6 +19,11 @@ public sealed record GradeReport(string ChallengeId, List<CheckResult> Results)
 
 public sealed record AppHostProject(string ProjectPath, string AssemblyName, string AspireVersion);
 
+public sealed class InvalidProjectFileException(string path, string reason) : Exception($"{path} isn't valid XML: {reason}")
+{
+    public string ProjectPath { get; } = path;
+}
+
 public static partial class AppHostLocator
 {
     public const string DefaultAspireVersion = "17.0.1";
@@ -35,12 +41,22 @@ public static partial class AppHostLocator
     {
         foreach (var project in dir.GetFiles("*.csproj"))
         {
-            if (TryRead(project.FullName) is { } appHost)
+            AppHostProject? appHost;
+            try
+            {
+                appHost = TryRead(project.FullName);
+            }
+            catch (System.Xml.XmlException e)
+            {
+                throw new InvalidProjectFileException(project.FullName, e.Message);
+            }
+            if (appHost is not null)
             {
                 found.Add(appHost);
             }
         }
-        foreach (var child in dir.GetDirectories().Where(d => !Skipped.Contains(d.Name)))
+        // Linked directories are skipped: they can loop back on themselves or show the same AppHost twice.
+        foreach (var child in dir.GetDirectories().Where(d => !Skipped.Contains(d.Name) && d.LinkTarget is null))
         {
             Walk(child, found);
         }
@@ -107,7 +123,17 @@ public static partial class ChallengeGrader
     public static async Task<GradeReport> GradeAsync(Challenge challenge, string root, Action<string>? progress = null, CancellationToken ct = default)
     {
         var results = new List<CheckResult>();
-        var appHosts = AppHostLocator.Find(root);
+        List<AppHostProject> appHosts;
+        try
+        {
+            appHosts = AppHostLocator.Find(root);
+        }
+        catch (InvalidProjectFileException e)
+        {
+            results.Add(new CheckResult("apphost", "Has an AppHost project", false, e.Message,
+                $"Fix the XML in {Path.GetRelativePath(root, e.ProjectPath)}. A missing closing tag is the usual cause."));
+            return new GradeReport(challenge.Id, results);
+        }
         if (appHosts.Count != 1)
         {
             var message = appHosts.Count == 0
@@ -119,8 +145,17 @@ public static partial class ChallengeGrader
         }
 
         var appHost = appHosts[0];
+        if (appHost.AspireVersion.Contains("$(") || appHost.AssemblyName.Contains("$("))
+        {
+            results.Add(new CheckResult("apphost", "Has an AppHost project", false,
+                $"{Path.GetFileName(appHost.ProjectPath)} sets its Aspire version or assembly name with an MSBuild property, which the grader can't evaluate.",
+                "Use a literal version on the Aspire.Hosting.AppHost PackageReference (for example Version=\"17.0.1\") and a literal AssemblyName."));
+            return new GradeReport(challenge.Id, results);
+        }
         results.Add(new CheckResult("apphost", "Has an AppHost project", true, null, null));
 
+        // The CLI and the MCP server share one check project per AppHost, so only one check runs at a time.
+        await using var checkLock = await LockCheckProjectAsync(appHost, () => progress?.Invoke("Waiting for another check of this AppHost to finish..."), ct);
         progress?.Invoke($"Building {Path.GetFileName(appHost.ProjectPath)} (Aspire {appHost.AspireVersion})...");
         var checkDir = GenerateCheckProject(appHost);
         var build = await RunDotnetAsync(checkDir, ["build", "Check.csproj", "-nologo", "-v", "q", "-clp:NoSummary"], BuildTimeout, ct);
@@ -162,12 +197,39 @@ public static partial class ChallengeGrader
         return new GradeReport(challenge.Id, results);
     }
 
+    static string CheckDirectory(AppHostProject appHost) =>
+        Path.Combine(Path.GetTempPath(), "aspire-academy",
+            $"check-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(appHost.ProjectPath)))[..12]}");
+
+    static async Task<FileStream> LockCheckProjectAsync(AppHostProject appHost, Action onWait, CancellationToken ct)
+    {
+        var dir = CheckDirectory(appHost);
+        Directory.CreateDirectory(dir);
+        var waited = false;
+        var deadline = DateTimeOffset.UtcNow + BuildTimeout + RunTimeout + TestCheck.Timeout;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(Path.Combine(dir, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (DateTimeOffset.UtcNow < deadline)
+            {
+                if (!waited)
+                {
+                    onWait();
+                    waited = true;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+    }
+
     // The check project lives in the temp dir so the learner's Directory.Build.props, central package
     // management and solution files don't affect it.
     public static string GenerateCheckProject(AppHostProject appHost)
     {
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(appHost.ProjectPath)))[..12];
-        var dir = Path.Combine(Path.GetTempPath(), "aspire-academy", $"check-{hash}");
+        var dir = CheckDirectory(appHost);
         Directory.CreateDirectory(dir);
 
         WriteIfChanged(Path.Combine(dir, "Directory.Build.props"), "<Project />\n");
@@ -185,8 +247,8 @@ public static partial class ChallengeGrader
                 <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
               </PropertyGroup>
               <ItemGroup>
-                <PackageReference Include="Aspire.Hosting.Testing" Version="{appHost.AspireVersion}" />
-                <ProjectReference Include="{appHost.ProjectPath}" />
+                <PackageReference Include="Aspire.Hosting.Testing" Version="{SecurityElement.Escape(appHost.AspireVersion)}" />
+                <ProjectReference Include="{SecurityElement.Escape(appHost.ProjectPath)}" />
               </ItemGroup>
             </Project>
             """);
@@ -265,8 +327,18 @@ public static partial class ChallengeGrader
             output.AppendLine($"Timed out after {timeout.TotalMinutes:0} minutes.");
             return (-1, output.ToString());
         }
-        await Task.WhenAll(stdout, stderr);
-        return (process.ExitCode, output.ToString());
+        try
+        {
+            // A child process (an app the AppHost started, say) can keep the pipes open after dotnet exits.
+            await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+        catch (TimeoutException)
+        {
+        }
+        lock (output)
+        {
+            return (process.ExitCode, output.ToString());
+        }
     }
 
     static async Task PumpAsync(StreamReader reader, StringBuilder output)

@@ -74,10 +74,22 @@ test('leaderboard switches between weekly and all time', async ({ page }) => {
 
 test('GitHub sign-in callback stores the token and returns to the dashboard', async ({ page }) => {
   await page.route('http://api.test/api/me', (route) => route.fulfill({ json: profile }));
-  await page.goto('/signin/#token=from-github');
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('seeded')) {
+      sessionStorage.setItem('seeded', '1');
+      sessionStorage.setItem('aspire-academy-nonce', 'n1');
+    }
+  });
+  await page.goto('/signin/?nonce=n1#token=from-github');
   await expect(page).toHaveURL(/\/dashboard\/$/);
   expect(await page.evaluate(() => localStorage.getItem('aspire-academy-token'))).toBe('from-github');
   await expect(page.locator('[data-level]')).toHaveText('2');
+});
+
+test("a sign-in link this tab didn't start is ignored", async ({ page }) => {
+  await page.goto('/signin/?nonce=attacker#token=attacker-token');
+  await expect(page.locator('[data-signin-status]')).toContainText("didn't start in this tab");
+  expect(await page.evaluate(() => localStorage.getItem('aspire-academy-token'))).toBeNull();
 });
 
 test('quiz shows explanations and never ships the answers in the page', async ({ page }) => {

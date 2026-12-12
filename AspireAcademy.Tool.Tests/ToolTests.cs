@@ -129,6 +129,40 @@ public class MaterializerTests
     }
 
     [Fact]
+    public void SwitchingTracksAddsTheNewTracksProvidedFiles()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var root = Path.Combine(Repo.TempDir(), "bazaar");
+        var commands = catalog.FindChallenge("observability-dashboard-commands")!;
+        Materializer.Solution(commands, root);
+        new LearnerWorkspace { Root = root, ChallengeId = commands.Id }.Save();
+        var appHost = Path.Combine(root, "Bazaar.AppHost", "AppHost.cs");
+        var mine = File.ReadAllText(appHost);
+
+        var (ok, _) = new Academy(catalog, root).Start("testing-first-test", null, reset: false);
+
+        Assert.True(ok);
+        Assert.True(File.Exists(Path.Combine(root, "Bazaar.Tests", "Bazaar.Tests.csproj")));
+        Assert.Equal(mine, File.ReadAllText(appHost));
+    }
+
+    [Fact]
+    public void ResetWithDirNeverTouchesTheParentWorkspace()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var cwd = Repo.TempDir();
+        Assert.True(new Academy(catalog, cwd).Start("basics-add-apphost", null, reset: false).Ok);
+        var root = Path.Combine(cwd, "bazaar");
+        File.WriteAllText(Path.Combine(root, "mine.txt"), "keep me");
+
+        var (ok, _) = new Academy(catalog, root).Start("basics-add-apphost", "comparison", reset: true);
+
+        Assert.True(ok);
+        Assert.True(File.Exists(Path.Combine(root, "mine.txt")));
+        Assert.True(File.Exists(Path.Combine(root, "comparison", "Bazaar.Api", "Program.cs")));
+    }
+
+    [Fact]
     public void StartRefusesNonEmptyFolder()
     {
         var cwd = Repo.TempDir();

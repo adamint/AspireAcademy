@@ -46,8 +46,13 @@ export async function startSignIn() {
     location.reload();
     return;
   }
+  // The nonce ties the token that comes back to a sign-in this tab started, so a crafted
+  // /signin/#token=... link can't sign you in to someone else's account.
+  const nonce = crypto.randomUUID();
   sessionStorage.setItem('aspire-academy-return', location.href);
-  location.href = `${apiUrl}/auth/github/start?returnTo=${encodeURIComponent(`${location.origin}/signin/`)}`;
+  sessionStorage.setItem('aspire-academy-nonce', nonce);
+  const returnTo = `${location.origin}/signin/?nonce=${nonce}`;
+  location.href = `${apiUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {

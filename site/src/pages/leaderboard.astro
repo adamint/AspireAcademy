@@ -23,12 +23,16 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
   const rows = root.querySelector<HTMLElement>('[data-rows]')!;
   const me = (await getProfile())?.login;
 
+  let latest = 0;
   async function show(period: string) {
+    const request = ++latest;
     for (const tab of root.querySelectorAll<HTMLElement>('[data-period]')) {
       tab.setAttribute('aria-selected', String(tab.dataset.period === period));
     }
     try {
       const board = await api<{ entries: LeaderboardEntry[] }>(`/api/leaderboard/${period}`);
+      // A slow response for a tab you've already left shouldn't replace the one you picked.
+      if (request !== latest) return;
       rows.innerHTML = board.entries.length
         ? board.entries
             .map(
@@ -39,6 +43,7 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
             .join('')
         : '<tr><td colspan="4">Nobody yet. Finish a lesson to be first.</td></tr>';
     } catch {
+      if (request !== latest) return;
       rows.innerHTML = `<tr><td colspan="4">Couldn't load the leaderboard. Try again in a moment.</td></tr>`;
     }
   }

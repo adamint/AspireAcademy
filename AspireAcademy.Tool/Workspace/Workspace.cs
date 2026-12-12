@@ -12,6 +12,10 @@ public sealed class LearnerWorkspace
     public required string Root { get; init; }
     public string? ChallengeId { get; set; }
 
+    // Only the folder itself, not its parents. Used for --dir, which names exactly where the workspace goes.
+    public static LearnerWorkspace? At(string directory) =>
+        File.Exists(Path.Combine(directory, MarkerFile)) ? Find(directory) : null;
+
     public static LearnerWorkspace? Find(string startDirectory)
     {
         for (var dir = new DirectoryInfo(startDirectory); dir is not null; dir = dir.Parent)
@@ -97,30 +101,34 @@ public static class Materializer
 
     // When an existing workspace switches to a challenge that ships provided files (its starter/ folder), copy in the
     // ones that are missing. Files the learner already has are never overwritten; differing ones are reported instead.
-    public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root)
+    public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root, bool newTrack)
     {
         List<string> added = [], differing = [];
-        if (!Directory.Exists(challenge.StarterDirectory))
+        // Moving into another track also brings in what that track's app and earlier challenges provide (a test project,
+        // say), but never earlier solutions: the learner's own version of those is already in the workspace.
+        IEnumerable<string> sources = newTrack
+            ? [challenge.Track.AppDirectory, .. challenge.Track.Challenges.TakeWhile(c => c != challenge).Select(c => c.StarterDirectory), challenge.StarterDirectory]
+            : [challenge.StarterDirectory];
+        foreach (var directory in sources.Where(Directory.Exists))
         {
-            return (added, differing);
-        }
-        foreach (var source in Directory.EnumerateFiles(challenge.StarterDirectory, "*", SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(challenge.StarterDirectory, source);
-            if (relative.Split(Path.DirectorySeparatorChar).Any(SkippedDirectories.Contains))
+            foreach (var source in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
             {
-                continue;
-            }
-            var target = Path.Combine(root, relative);
-            if (!File.Exists(target))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(source, target);
-                added.Add(relative);
-            }
-            else if (File.ReadAllText(target) != File.ReadAllText(source))
-            {
-                differing.Add(relative);
+                var relative = Path.GetRelativePath(directory, source);
+                if (relative.Split(Path.DirectorySeparatorChar).Any(SkippedDirectories.Contains))
+                {
+                    continue;
+                }
+                var target = Path.Combine(root, relative);
+                if (!File.Exists(target))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(source, target);
+                    added.Add(relative);
+                }
+                else if (directory == challenge.StarterDirectory && File.ReadAllText(target) != File.ReadAllText(source))
+                {
+                    differing.Add(relative);
+                }
             }
         }
         return (added, differing);
@@ -129,7 +137,8 @@ public static class Materializer
     // Clears a workspace before --reset, keeping git history.
     public static void Clear(string root)
     {
-        foreach (var file in Directory.GetFiles(root))
+        // A .git file (worktrees, submodules) points at the repository, so it stays too.
+        foreach (var file in Directory.GetFiles(root).Where(f => Path.GetFileName(f) != ".git"))
         {
             File.Delete(file);
         }

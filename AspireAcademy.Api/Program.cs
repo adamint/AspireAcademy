@@ -27,7 +27,7 @@ builder.Services.AddHttpClient<GitHubClient>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-    .Configure<TokenService>((options, tokens) =>
+    .Configure<TokenService, TimeProvider>((options, tokens, time) =>
     {
         options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
@@ -35,6 +35,13 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             ValidIssuer = TokenService.Issuer,
             ValidateAudience = false,
             IssuerSigningKey = tokens.SigningKey,
+            // Same clock that issues tokens, so tests with a fake clock don't start failing when real time passes expiry.
+            LifetimeValidator = (notBefore, expires, _, _) =>
+            {
+                var now = time.GetUtcNow().UtcDateTime;
+                var skew = TimeSpan.FromMinutes(5);
+                return expires is { } e && now < e + skew && (notBefore is not { } nb || now >= nb - skew);
+            },
         };
     });
 builder.Services.AddAuthorization();

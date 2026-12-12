@@ -60,6 +60,7 @@ public static class CheckRunner
             return results;
         }
 
+        IsolateFromLearnerData(model);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
         try
         {
@@ -76,6 +77,26 @@ public static class CheckRunner
             results.Add(await EvaluateRuntimeAsync(check, app, model, cts.Token));
         }
         return results;
+    }
+
+    // The model checks above already saw the learner's persistent lifetimes and data volumes. For the run, every
+    // container is session-scoped and gets fresh storage, so a check never reads data you changed in pgweb, and
+    // nothing is left running after it.
+    public static void IsolateFromLearnerData(DistributedApplicationModel model)
+    {
+        foreach (var resource in model.Resources.OfType<ContainerResource>())
+        {
+            foreach (var lifetime in resource.Annotations.OfType<ContainerLifetimeAnnotation>().ToList())
+            {
+                resource.Annotations.Remove(lifetime);
+            }
+            resource.Annotations.Add(new ContainerLifetimeAnnotation { Lifetime = ContainerLifetime.Session });
+            foreach (var volume in resource.Annotations.OfType<ContainerMountAnnotation>()
+                .Where(m => m.Type == ContainerMountType.Volume && !string.IsNullOrEmpty(m.Source)).ToList())
+            {
+                resource.Annotations.Remove(volume);
+            }
+        }
     }
 
     static async Task<CheckResult> EvaluateRuntimeAsync(CheckSpec check, DistributedApplication app, DistributedApplicationModel model, CancellationToken ct)

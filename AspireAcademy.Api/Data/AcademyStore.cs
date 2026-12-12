@@ -57,9 +57,9 @@ public sealed class CosmosAcademyStore(CosmosClient client, IConfiguration confi
                 response.Resource.ETag = response.ETag;
                 return response.Resource;
             }
-            catch (CosmosException ex) when (attempt < 4 && ex.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
+            catch (CosmosException ex) when (attempt < 4 && ex.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict or HttpStatusCode.NotFound)
             {
-                // Someone else wrote first. Read again and reapply.
+                // Someone else wrote (or deleted the account) first. Read again and reapply.
             }
         }
     }
