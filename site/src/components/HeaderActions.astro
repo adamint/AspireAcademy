@@ -1,0 +1,31 @@
+---
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+---
+
+<span class="community-badge" title="Aspire Academy is a community project, not an official Microsoft site.">Community project</span>
+<span class="account" data-account><a class="sign-in" href="#" data-sign-in>Sign in</a></span>
+<Default />
+
+<script>
+  import { escape, getProfile, startSignIn, signOut } from '../lib/api';
+
+  for (const el of document.querySelectorAll<HTMLElement>('[data-account]')) {
+    el.querySelector<HTMLAnchorElement>('[data-sign-in]')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      startSignIn();
+    });
+    const profile = await getProfile();
+    if (!profile) continue;
+    el.innerHTML = `
+      <a class="me" href="/dashboard/" title="Your dashboard">
+        ${profile.avatarUrl ? `<img src="${escape(profile.avatarUrl)}" alt="" width="24" height="24" />` : ''}
+        <span>${escape(profile.login)}</span>
+        <span class="level">Lv ${profile.level}</span>
+      </a>
+      <button type="button" class="sign-out" data-sign-out>Sign out</button>`;
+    el.querySelector('[data-sign-out]')!.addEventListener('click', () => {
+      signOut();
+      location.reload();
+    });
+  }
+</script>

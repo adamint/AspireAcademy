@@ -56,31 +56,24 @@ jobs:
       - name: Test
         run: dotnet test AspireAcademy.Api.Tests
 
-  frontend:
-    name: Frontend Checks
+  site:
+    name: Site
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
-          cache-dependency-path: AspireAcademy.Web/package-lock.json
+          cache-dependency-path: site/package-lock.json
 
-      - name: Install dependencies
-        working-directory: AspireAcademy.Web
-        run: npm ci
-
-      - name: Type check
-        working-directory: AspireAcademy.Web
-        run: npm run type-check
-
-      - name: Lint
-        working-directory: AspireAcademy.Web
-        run: npm run lint
-
-      - name: Build
-        working-directory: AspireAcademy.Web
-        run: npm run build
+      - run: npm ci
+      - run: npx astro check
+      - run: npx playwright install --with-deps chromium
+      - name: Smoke tests (builds the site, API mocked)
+        run: npx playwright test

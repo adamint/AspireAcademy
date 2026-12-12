@@ -1,0 +1,11 @@
+---
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+import LessonPanel from './LessonPanel.astro';
+
+const { entry } = Astro.locals.starlightRoute;
+const [, trackId, lessonId] = entry.id.split('/');
+const isLesson = entry.id.startsWith('tracks/');
+---
+
+<Default><slot /></Default>
+{isLesson && <LessonPanel trackId={trackId} lessonId={lessonId} challenge={entry.data.challenge} xp={entry.data.xp} />}

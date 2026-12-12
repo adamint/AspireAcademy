@@ -2,6 +2,7 @@
 #:package Aspire.Hosting.Dotnet@17.0.1
 #:package Aspire.Hosting.Azure.AppContainers@17.0.1
 #:package Aspire.Hosting.Azure.CosmosDB@17.0.1
+#:package Aspire.Hosting.JavaScript@17.0.1
 
 using Azure.Provisioning.CosmosDB;
 
@@ -51,6 +52,12 @@ if (builder.ExecutionContext.IsRunMode)
             api.WithEnvironment(variable, builder.AddParameter(parameter, secret: parameter.EndsWith("secret")));
         }
     }
+
+    // The site deploys to Static Web Apps (see the deploy script), so it's only part of the app model locally.
+    var site = builder.AddViteApp("site", "./site")
+        .WithEnvironment("PUBLIC_API_URL", api.GetEndpoint("http"))
+        .WithExternalHttpEndpoints();
+    api.WithReference(site);
 }
 else
 {

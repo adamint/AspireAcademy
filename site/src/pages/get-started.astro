@@ -1,0 +1,58 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { Code, Steps } from '@astrojs/starlight/components';
+---
+
+<StarlightPage frontmatter={{ title: 'Get the tool', description: 'Install aspire-academy, start a challenge, and connect your AI client.' }}>
+  <p>
+    <code>aspire-academy</code> is a .NET tool. It hands out challenges, grades them on your machine and runs an MCP server so your AI
+    client can help you.
+  </p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>The <a href="https://dotnet.microsoft.com/download">.NET 10 SDK</a></li>
+    <li>The <a href="https://aspire.dev/get-started/install-cli/">Aspire CLI</a></li>
+  </ul>
+
+  <h2>Start your first challenge</h2>
+  <Steps>
+    <ol>
+      <li>
+        Install the tool:
+        <Code lang="bash" code="dotnet tool install -g AspireAcademy.Tool" />
+      </li>
+      <li>
+        Create a workspace with the starter code:
+        <Code lang="bash" code={'aspire-academy start basics-add-apphost\ncd bazaar'} />
+      </li>
+      <li>
+        Read the task, make the change, then grade it:
+        <Code lang="bash" code={'aspire-academy task\naspire-academy check'} />
+      </li>
+    </ol>
+  </Steps>
+
+  <p>
+    <code>check</code> doesn't read your code as text. It builds your AppHost, loads it with <code>Aspire.Hosting.Testing</code> and
+    checks the real app model. Stuck? <code>aspire-academy hint</code> shows one hint at a time.
+  </p>
+
+  <h2>Earn XP</h2>
+  <Code lang="bash" code={'aspire-academy login    # enter the code at github.com/login/device\naspire-academy status'} />
+  <p>Challenges you passed before signing in sync the next time you run <code>login</code> or <code>check</code>.</p>
+
+  <h2>Use your AI client as a tutor</h2>
+  <p>
+    Add a stdio MCP server that runs <code>aspire-academy mcp</code> from your workspace. For example, in
+    <code>.vscode/mcp.json</code>:
+  </p>
+  <Code
+    lang="json"
+    code={JSON.stringify({ servers: { 'aspire-academy': { type: 'stdio', command: 'aspire-academy', args: ['mcp'] } } }, null, 2)}
+  />
+  <p>
+    Your AI client gets the current task and lesson, hints, the grader, your progress and the matching aspire.dev links. Ask it to
+    nudge you rather than hand you the answer.
+  </p>
+</StarlightPage>

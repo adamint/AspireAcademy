@@ -1,0 +1,212 @@
+/* Aspire Academy pieces on top of the aspire.dev look. */
+.community-badge {
+  font-size: var(--sl-text-xs);
+  border: 1px solid var(--sl-color-accent);
+  color: var(--sl-color-text-accent);
+  border-radius: 999px;
+  padding: 0.1rem 0.6rem;
+  white-space: nowrap;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--sl-text-sm);
+}
+.account a,
+.account button {
+  color: var(--sl-color-text-accent);
+  text-decoration: none;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+.account .me {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--sl-color-white);
+}
+.account img {
+  border-radius: 50%;
+}
+.account .level {
+  color: var(--sl-color-gray-3);
+}
+@media (width < 50rem) {
+  .community-badge,
+  .account .sign-out,
+  .account .me span:not(.level) {
+    display: none;
+  }
+}
+
+.community-note {
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-3);
+}
+footer .community-note {
+  margin-top: 1rem;
+}
+
+.small {
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-3);
+}
+
+.lesson-panel {
+  margin-top: 3rem;
+  display: grid;
+  gap: 1.5rem;
+}
+.lesson-panel .try-it {
+  border: 1px solid var(--sl-color-accent);
+  border-radius: 0.75rem;
+  padding: 1rem 1.25rem;
+  background: color-mix(in srgb, var(--sl-color-accent) 8%, transparent);
+}
+.lesson-panel h2 {
+  font-size: var(--sl-text-h3);
+  margin-bottom: 0.5rem;
+}
+.lesson-panel pre {
+  background: var(--sl-color-gray-6);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  font-family: var(--sl-font-system-mono);
+}
+.lesson-panel .complete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.lesson-panel .status:empty {
+  display: none;
+}
+
+.lesson-panel button[data-complete],
+.dashboard button,
+.leaderboard [role='tab'] {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 999px;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid var(--sl-color-accent);
+  background: var(--sl-color-accent);
+  color: var(--sl-color-black);
+}
+.dashboard button.danger {
+  background: none;
+  border-color: var(--sl-color-red);
+  color: var(--sl-color-red);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.dashboard h2 {
+  margin-top: 2rem;
+}
+.dashboard .stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 1rem;
+}
+.dashboard .stat {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  display: grid;
+}
+.dashboard .stat .value {
+  font-size: var(--sl-text-3xl);
+  font-weight: 600;
+  color: var(--sl-color-text-accent);
+}
+.dashboard .level-bar {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--sl-color-gray-5);
+  margin: 1rem 0 0.5rem;
+  overflow: hidden;
+}
+.dashboard .level-bar span {
+  display: block;
+  height: 100%;
+  background: var(--sl-color-accent);
+}
+.dashboard ul {
+  list-style: none;
+  padding: 0;
+}
+.dashboard .track-progress li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--sl-color-gray-5);
+}
+.dashboard .achievements {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.75rem;
+}
+.dashboard .achievements li {
+  display: grid;
+  gap: 0.25rem;
+  border: 1px dashed var(--sl-color-gray-5);
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+  opacity: 0.55;
+}
+.dashboard .achievements li.earned {
+  border: 1px solid var(--sl-color-accent);
+  opacity: 1;
+}
+.dashboard .achievements .icon {
+  font-size: 1.5rem;
+}
+.dashboard .setting {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.leaderboard .tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.leaderboard [role='tab'][aria-selected='false'] {
+  background: none;
+  color: var(--sl-color-text-accent);
+}
+.leaderboard table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.leaderboard th,
+.leaderboard td {
+  text-align: start;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--sl-color-gray-5);
+}
+.leaderboard td img {
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.leaderboard tr.me {
+  background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+}
+
+.dashboard a,
+.leaderboard a {
+  color: var(--sl-color-text-accent);
+}

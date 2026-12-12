@@ -63,6 +63,7 @@ Challenges live in `curriculum/tracks/<track>/challenges/<id>/`:
 | Part | What |
 |------|------|
 | `aspire-academy` tool | .NET tool: challenges, local grader (`Aspire.Hosting.Testing`), MCP server |
+| Site | Astro and Starlight, styled like aspire.dev. Lessons are static; sign-in, progress and leaderboards call the API |
 | API | C# minimal API: GitHub sign-in, progress, achievements and leaderboards |
 | Data | Azure Cosmos DB (free tier), emulator locally |
 | Orchestration | Aspire 17 AppHost (`apphost.cs`) |
@@ -71,7 +72,7 @@ The server never calls an AI model. Tutoring happens in your own AI client throu
 
 ## Run it locally
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), the [Aspire CLI](https://aspire.dev/docs/get-started/setup-tooling) and Docker (for the Cosmos DB emulator).
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), Node.js 24, the [Aspire CLI](https://aspire.dev/docs/get-started/setup-tooling) and Docker (for the Cosmos DB emulator).
 
 ```bash
 git clone https://github.com/adamint/AspireAcademy.git

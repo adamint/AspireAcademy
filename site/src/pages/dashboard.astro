@@ -1,0 +1,116 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { achievements, lessonSlug, tracks } from '../lib/curriculum';
+
+const trackData = tracks
+  .filter((t) => t.lessons.length > 0)
+  .map((t) => ({
+    id: t.id,
+    title: `${t.order}. ${t.title}`,
+    href: `/${lessonSlug(t.id, t.lessons[0])}/`,
+    lessons: t.lessons.map((l) => `${t.id}/${l}`),
+    challenges: t.challenges.map((c) => c.id),
+  }));
+---
+
+<StarlightPage frontmatter={{ title: 'Dashboard', pagefind: false, tableOfContents: false }}>
+  <div class="not-content dashboard" data-dashboard data-tracks={JSON.stringify(trackData)}>
+    <p data-signed-out>
+      <a href="#" data-sign-in>Sign in with GitHub</a> to see your level, streak and achievements. Your lessons and challenges work without
+      an account too.
+    </p>
+
+    <div data-signed-in hidden>
+      <div class="stats">
+        <div class="stat"><span class="value" data-level></span><span class="label">Level</span></div>
+        <div class="stat"><span class="value" data-xp></span><span class="label">Total XP</span></div>
+        <div class="stat"><span class="value" data-weekly></span><span class="label">XP this week</span></div>
+        <div class="stat"><span class="value" data-streak></span><span class="label">Day streak</span></div>
+      </div>
+      <div class="level-bar" role="progressbar" aria-label="Progress to next level" data-level-bar><span></span></div>
+      <p class="small" data-level-text></p>
+
+      <h2>Tracks</h2>
+      <ul class="track-progress" data-track-list></ul>
+
+      <h2>Achievements</h2>
+      <ul class="achievements">
+        {
+          achievements.map((a) => (
+            <li data-achievement={a.id} title={a.description}>
+              <span class="icon" aria-hidden="true">{a.icon}</span>
+              <strong>{a.title}</strong>
+              <span class="small">{a.description}</span>
+            </li>
+          ))
+        }
+      </ul>
+
+      <h2>Settings</h2>
+      <label class="setting"><input type="checkbox" data-hide /> Hide me from the leaderboard</label>
+      <p class="setting">
+        <button type="button" class="danger" data-delete>Delete my account</button>
+        <span class="small">Removes your progress from learnaspire.dev. Progress on your machine stays.</span>
+      </p>
+    </div>
+  </div>
+</StarlightPage>
+
+<script>
+  import { api, escape, getProfile, startSignIn, signOut } from '../lib/api';
+
+  const root = document.querySelector<HTMLElement>('[data-dashboard]')!;
+  const $ = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  $('[data-sign-in]').addEventListener('click', (e) => {
+    e.preventDefault();
+    startSignIn();
+  });
+
+  const profile = await getProfile();
+  if (profile) {
+    $('[data-signed-out]').hidden = true;
+    $('[data-signed-in]').hidden = false;
+    $('[data-level]').textContent = String(profile.level);
+    $('[data-xp]').textContent = String(profile.xp);
+    $('[data-weekly]').textContent = String(profile.weeklyXp);
+    $('[data-streak]').textContent = String(profile.streak);
+
+    const next = profile.nextLevelXp;
+    const percent = next ? Math.round(((profile.xp - profile.levelXp) / (next - profile.levelXp)) * 100) : 100;
+    $('[data-level-bar]').setAttribute('aria-valuenow', String(percent));
+    $<HTMLSpanElement>('[data-level-bar] span').style.width = `${percent}%`;
+    const longest = `Longest streak: ${profile.longestStreak} ${profile.longestStreak === 1 ? 'day' : 'days'}.`;
+    $('[data-level-text]').textContent = next ? `${next - profile.xp} XP to level ${profile.level + 1}. ${longest}` : `Max level. ${longest}`;
+
+    const tracks: { id: string; title: string; href: string; lessons: string[]; challenges: string[] }[] = JSON.parse(root.dataset.tracks!);
+    $('[data-track-list]').innerHTML = tracks
+      .map((t) => {
+        const lessons = t.lessons.filter((l) => profile.lessons.includes(l)).length;
+        const challenges = t.challenges.filter((c) => profile.challenges.includes(c)).length;
+        return `<li><a href="${t.href}">${escape(t.title)}</a>
+          <span class="small">${lessons}/${t.lessons.length} lessons, ${challenges}/${t.challenges.length} challenges</span></li>`;
+      })
+      .join('');
+
+    for (const li of root.querySelectorAll<HTMLElement>('[data-achievement]')) {
+      const earned = profile.achievements[li.dataset.achievement!];
+      li.classList.toggle('earned', Boolean(earned));
+      if (earned) li.title += ` Earned ${new Date(earned).toLocaleDateString()}.`;
+    }
+
+    const hide = $<HTMLInputElement>('[data-hide]');
+    hide.checked = profile.hideFromLeaderboard;
+    hide.addEventListener('change', () =>
+      api('/api/me/settings', { method: 'PUT', body: JSON.stringify({ hideFromLeaderboard: hide.checked }) }).catch(() => {
+        hide.checked = !hide.checked;
+      }),
+    );
+
+    $('[data-delete]').addEventListener('click', async () => {
+      if (!confirm('Delete your Aspire Academy account and all its progress? This can’t be undone.')) return;
+      await api('/api/me', { method: 'DELETE' });
+      signOut();
+      location.href = '/';
+    });
+  }
+</script>

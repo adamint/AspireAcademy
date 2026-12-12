@@ -4,6 +4,7 @@
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - [Aspire CLI](https://aspire.dev/docs/get-started/setup-tooling): `curl -sSL https://aspire.dev/install.sh | bash` on macOS and Linux, or `irm https://aspire.dev/install.ps1 | iex` on Windows
+- Node.js 24, for the site
 - Docker, for the Cosmos DB emulator
 
 ## Run it
@@ -12,11 +13,11 @@
 aspire run
 ```
 
-That starts the Cosmos DB emulator and the API. The emulator keeps its data between runs. The dashboard link shows up in the terminal.
+That starts the Cosmos DB emulator, the API and the site (`astro dev`). The emulator keeps its data between runs. Run `npm install` in `site/` once first. The dashboard link shows up in the terminal.
 
 ### Signing in locally
 
-You don't need a GitHub OAuth app for local work. In Development, the API has a dev login:
+You don't need a GitHub OAuth app for local work. Under `aspire run`, the site's **Sign in** asks for any username and uses the API's dev login. You can call it directly too:
 
 ```bash
 curl -X POST http://localhost:<api-port>/auth/dev -H 'content-type: application/json' -d '{"login":"ada"}'
@@ -39,7 +40,8 @@ aspire secret set Parameters:github-client-secret <client secret>
 ## How the code is laid out
 
 ```
-apphost.cs                      Aspire 17 AppHost: Cosmos DB and the API
+apphost.cs                      Aspire 17 AppHost: Cosmos DB, the API and the site
+site/                           Astro + Starlight site; lessons come from curriculum/
 AspireAcademy.Tool/             The aspire-academy .NET tool (CLI and MCP server)
 AspireAcademy.Grader.Runner/    Grader code compiled into the learner's check project
 AspireAcademy.Api/              Minimal API: auth, progress, achievements, leaderboards
@@ -55,7 +57,7 @@ AspireAcademy.Tool.Tests/       Tool tests, plus every challenge's solutions
 AspireAcademy.Api.Tests/        API tests with an in-memory store and fake GitHub
 ```
 
-The tool and the API both read `curriculum/`. The tool bundles it into the package, and the API copies the YAML and Markdown into its output.
+The tool, the API and the site all read `curriculum/`. The tool bundles it into the package, the API copies the YAML and Markdown into its output, and the site builds lessons into static pages.
 
 ## Tests
 
@@ -66,6 +68,14 @@ dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges'    # grades 
 ```
 
 None of these need Docker. The API tests swap Cosmos DB for an in-memory store.
+
+For the site:
+
+```bash
+cd site
+npx astro check
+npx playwright test    # builds the site and mocks the API
+```
 
 ## Writing challenges
 

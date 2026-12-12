@@ -1,0 +1,90 @@
+---
+import { achievements } from '../lib/curriculum';
+
+interface Props {
+  trackId: string;
+  lessonId: string;
+  challenge?: string;
+  xp: number;
+}
+const { trackId, lessonId, challenge, xp } = Astro.props;
+---
+
+<section
+  class="lesson-panel not-content"
+  data-achievement-titles={JSON.stringify(Object.fromEntries(achievements.map((a) => [a.id, `${a.icon} ${a.title}`])))}
+  data-lesson-panel data-track={trackId} data-lesson={lessonId} data-challenge={challenge}>
+  {
+    challenge && (
+      <div class="try-it">
+        <h2>Your challenge</h2>
+        <p>Start it, or switch your workspace to it, with:</p>
+        <pre><code>aspire-academy start {challenge}</code></pre>
+        <p class="small">
+          New here? <a href="/get-started/">Install the tool</a> first. Stuck? Run <code>aspire-academy hint</code>, or ask your AI client
+          through the MCP server.
+        </p>
+        <p class="status" data-challenge-status hidden />
+      </div>
+    )
+  }
+  <div class="complete">
+    <button type="button" class="sl-link-button primary" data-complete hidden>Mark lesson complete (+{xp} XP)</button>
+    <a href="#" data-sign-in-to-track>Sign in with GitHub to track your progress</a>
+    <p class="status" data-complete-status aria-live="polite"></p>
+  </div>
+</section>
+
+<script>
+  import { api, getProfile, startSignIn, type Profile } from '../lib/api';
+
+  const panel = document.querySelector<HTMLElement>('[data-lesson-panel]');
+  if (panel) {
+    const { track, lesson, challenge } = panel.dataset;
+    const button = panel.querySelector<HTMLButtonElement>('[data-complete]')!;
+    const signIn = panel.querySelector<HTMLAnchorElement>('[data-sign-in-to-track]')!;
+    const status = panel.querySelector<HTMLElement>('[data-complete-status]')!;
+    const challengeStatus = panel.querySelector<HTMLElement>('[data-challenge-status]');
+
+    signIn.addEventListener('click', (e) => {
+      e.preventDefault();
+      startSignIn();
+    });
+
+    const showDone = () => {
+      button.hidden = true;
+      status.textContent = 'Lesson complete.';
+    };
+
+    const profile = await getProfile();
+    if (profile) {
+      signIn.hidden = true;
+      if (profile.lessons.includes(`${track}/${lesson}`)) showDone();
+      else button.hidden = false;
+      if (challengeStatus && challenge && profile.challenges.includes(challenge)) {
+        challengeStatus.hidden = false;
+        challengeStatus.textContent = 'You passed this challenge.';
+      }
+    }
+
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const result = await api<{ xp: number; newAchievements: string[]; profile: Profile }>(
+          `/api/me/lessons/${track}/${lesson}/complete`,
+          { method: 'POST' },
+        );
+        showDone();
+        const parts = [`Lesson complete. +${result.xp} XP, level ${result.profile.level}.`];
+        const titles: Record<string, string> = JSON.parse(panel.dataset.achievementTitles!);
+        if (result.newAchievements.length) {
+          parts.push(`New achievement: ${result.newAchievements.map((id) => titles[id] ?? id).join(', ')}.`);
+        }
+        status.textContent = parts.join(' ');
+      } catch {
+        button.disabled = false;
+        status.textContent = "Couldn't save that. Try again in a moment.";
+      }
+    });
+  }
+</script>

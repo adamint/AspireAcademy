@@ -1,0 +1,50 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage frontmatter={{ title: 'Leaderboard', pagefind: false, tableOfContents: false }}>
+  <div class="not-content leaderboard" data-leaderboard>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" data-period="weekly">This week</button>
+      <button type="button" role="tab" aria-selected="false" data-period="all-time">All time</button>
+    </div>
+    <p class="small">Updated every few minutes. Weeks start on Monday (UTC).</p>
+    <table>
+      <thead><tr><th>#</th><th>Learner</th><th>Level</th><th>XP</th></tr></thead>
+      <tbody data-rows><tr><td colspan="4">Loading...</td></tr></tbody>
+    </table>
+  </div>
+</StarlightPage>
+
+<script>
+  import { api, escape, getProfile, type LeaderboardEntry } from '../lib/api';
+
+  const root = document.querySelector<HTMLElement>('[data-leaderboard]')!;
+  const rows = root.querySelector<HTMLElement>('[data-rows]')!;
+  const me = (await getProfile())?.login;
+
+  async function show(period: string) {
+    for (const tab of root.querySelectorAll<HTMLElement>('[data-period]')) {
+      tab.setAttribute('aria-selected', String(tab.dataset.period === period));
+    }
+    try {
+      const board = await api<{ entries: LeaderboardEntry[] }>(`/api/leaderboard/${period}`);
+      rows.innerHTML = board.entries.length
+        ? board.entries
+            .map(
+              (e) => `<tr${e.login === me ? ' class="me"' : ''}><td>${e.rank}</td>
+                <td>${e.avatarUrl ? `<img src="${escape(e.avatarUrl)}" alt="" width="20" height="20" /> ` : ''}${escape(e.login)}</td>
+                <td>${e.level}</td><td>${e.xp}</td></tr>`,
+            )
+            .join('')
+        : '<tr><td colspan="4">Nobody yet. Finish a lesson to be first.</td></tr>';
+    } catch {
+      rows.innerHTML = `<tr><td colspan="4">Couldn't load the leaderboard. Try again in a moment.</td></tr>`;
+    }
+  }
+
+  for (const tab of root.querySelectorAll<HTMLElement>('[data-period]')) {
+    tab.addEventListener('click', () => show(tab.dataset.period!));
+  }
+  show('weekly');
+</script>
