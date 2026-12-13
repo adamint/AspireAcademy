@@ -9,6 +9,8 @@ public sealed class LocalProgress
     public Dictionary<string, int> HintsShown { get; set; } = [];
     // Challenges the signed-in account already has on the server.
     public HashSet<string> Synced { get; set; } = [];
+    // The workspace `start` last created or switched. The MCP server falls back to it when its client launched it elsewhere.
+    public string? LastWorkspace { get; set; }
 
     public static string HomeDirectory =>
         Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_HOME") is { Length: > 0 } overridden

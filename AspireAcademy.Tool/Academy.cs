@@ -8,7 +8,8 @@ using AspireAcademy.Tool.Workspace;
 namespace AspireAcademy.Tool;
 
 // Everything the CLI and the MCP server can do. Methods return plain text so both can share it.
-public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi? api = null)
+// rememberLastWorkspace is for the MCP server: AI clients often launch it outside the learner's workspace.
+public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi? api = null, bool rememberLastWorkspace = false)
 {
     readonly AcademyApi api = api ?? AcademyApi.Create();
 
@@ -16,7 +17,9 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
 
     public Catalog Catalog => catalog;
 
-    public LearnerWorkspace? Workspace => LearnerWorkspace.Find(workingDirectory);
+    public LearnerWorkspace? Workspace =>
+        LearnerWorkspace.Find(workingDirectory)
+        ?? (rememberLastWorkspace && LocalProgress.Load().LastWorkspace is { } last ? LearnerWorkspace.At(last) : null);
 
     public Challenge? CurrentChallenge =>
         Workspace?.ChallengeId is { } id ? catalog.FindChallenge(id) : null;
@@ -55,6 +58,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
             var newTrack = catalog.FindChallenge(workspace.ChallengeId ?? "")?.Track != challenge.Track;
             workspace.ChallengeId = challenge.Id;
             workspace.Save();
+            RememberWorkspace(workspace.Root);
             var (added, differing) = Materializer.AddProvidedFiles(challenge, workspace.Root, newTrack);
             var provided = new StringBuilder();
             if (added.Count > 0)
@@ -84,12 +88,20 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
         Materializer.Starter(challenge, root);
         new LearnerWorkspace { Root = root, ChallengeId = challenge.Id }.Save();
+        RememberWorkspace(root);
         return (true, $"""
             Created {root} with the starter for '{challenge.Id}'.
             cd {Path.GetRelativePath(workingDirectory, root)}
 
             {Task(challenge)}
             """);
+    }
+
+    static void RememberWorkspace(string root)
+    {
+        var progress = LocalProgress.Load();
+        progress.LastWorkspace = root;
+        progress.Save();
     }
 
     public string Task(Challenge challenge)

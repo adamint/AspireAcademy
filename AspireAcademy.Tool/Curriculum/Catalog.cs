@@ -69,11 +69,14 @@ public sealed class Challenge
     public Dictionary<string, string> Parameters { get; set; } = [];
     public string Mode { get; set; } = CheckModes.Run;
     public List<CheckSpec> Checks { get; set; } = [];
+    // Maintainers: wrong solution folder name -> check ids it must fail. Proves it fails for the reason it was written for.
+    public Dictionary<string, List<string>> WrongFails { get; set; } = [];
 
     [YamlIgnore] public Track Track { get; set; } = null!;
     [YamlIgnore] public string Directory { get; set; } = "";
     [YamlIgnore] public string StarterDirectory => Path.Combine(Directory, "starter");
     [YamlIgnore] public string SolutionDirectory => Path.Combine(Directory, "solution");
+    [YamlIgnore] public string MutantsDirectory => Path.Combine(Directory, "mutants");
     [YamlIgnore] public string[] WrongDirectories =>
         System.IO.Directory.Exists(Path.Combine(Directory, "wrong"))
             ? System.IO.Directory.GetDirectories(Path.Combine(Directory, "wrong")).Order(StringComparer.Ordinal).ToArray()

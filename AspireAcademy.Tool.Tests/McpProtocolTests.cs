@@ -1,0 +1,160 @@
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace AspireAcademy.Tool.Tests;
+
+// Talks to the real `aspire-academy mcp` process over stdio, the way Copilot, Claude Code and Cursor do.
+public sealed class McpProtocolTests : IAsyncLifetime
+{
+    readonly string home = Repo.TempDir();
+    // Where the client launches the server. Deliberately not the workspace, like a global MCP config.
+    readonly string launchDir = Repo.TempDir();
+    readonly string workspace = Path.Combine(Repo.TempDir(), "bazaar");
+    McpClient client = null!;
+
+    public async Task InitializeAsync()
+    {
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Name = "aspire-academy",
+            Command = "dotnet",
+            Arguments = [ToolPath, "mcp"],
+            WorkingDirectory = launchDir,
+            EnvironmentVariables = new Dictionary<string, string?>
+            {
+                ["ASPIRE_ACADEMY_HOME"] = home,
+                // Nothing listens here, so a stray sync fails fast instead of reaching learnaspire.dev.
+                ["ASPIRE_ACADEMY_API"] = "http://127.0.0.1:9",
+                ["DOTNET_CLI_UI_LANGUAGE"] = "en",
+            },
+        });
+        client = await McpClient.CreateAsync(transport);
+    }
+
+    public async Task DisposeAsync() => await client.DisposeAsync();
+
+    // The tool's own build output (bin/<config>/<tfm>), not the copy in this test's bin, whose deps.json is the test's.
+    static string ToolPath
+    {
+        get
+        {
+            var testBin = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+            var tfm = testBin.Name;
+            var config = testBin.Parent!.Name;
+            var repo = testBin;
+            while (!File.Exists(Path.Combine(repo.FullName, "AspireAcademy.Tool", "AspireAcademy.Tool.csproj")))
+            {
+                repo = repo.Parent ?? throw new InvalidOperationException("Repo root not found.");
+            }
+            return Path.Combine(repo.FullName, "AspireAcademy.Tool", "bin", config, tfm, "aspire-academy.dll");
+        }
+    }
+
+    async Task<string> CallAsync(string tool, Dictionary<string, object?>? args = null, IProgress<ProgressNotificationValue>? progress = null)
+    {
+        var result = await client.CallToolAsync(tool, args, progress);
+        Assert.NotEqual(true, result.IsError);
+        return string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+    }
+
+    [Fact]
+    public void InitializeReportsServerAndTools()
+    {
+        Assert.Equal("aspire-academy", client.ServerInfo.Name);
+        Assert.NotNull(client.ServerCapabilities.Tools);
+    }
+
+    [Fact]
+    public async Task ListsEveryToolWithAnnotations()
+    {
+        var tools = await client.ListToolsAsync();
+        Assert.Equal(
+            ["get_current_task", "get_docs_links", "get_hint", "get_progress", "list_challenges", "run_check", "start_challenge"],
+            tools.Select(t => t.Name).Order());
+        foreach (var name in new[] { "get_current_task", "get_docs_links", "get_hint", "get_progress", "list_challenges" })
+        {
+            Assert.True(tools.Single(t => t.Name == name).ProtocolTool.Annotations?.ReadOnlyHint, name);
+        }
+        Assert.Contains("id", tools.Single(t => t.Name == "start_challenge").JsonSchema.GetProperty("required").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public async Task WithoutAWorkspaceToolsSayHowToStart()
+    {
+        foreach (var tool in new[] { "get_current_task", "get_hint", "get_docs_links", "run_check" })
+        {
+            Assert.Contains("start_challenge", await CallAsync(tool));
+        }
+        Assert.Contains("basics-add-apphost", await CallAsync("list_challenges"));
+        Assert.Contains("Challenges passed: 0/", await CallAsync("get_progress"));
+    }
+
+    [Fact]
+    public async Task TutoringFlowFromStartToPass()
+    {
+        var started = await CallAsync("start_challenge", new() { ["id"] = "basics-add-apphost", ["directory"] = workspace });
+        Assert.Contains("Created", started);
+
+        // The server runs in launchDir, so it has to find the workspace start_challenge just made.
+        var task = await CallAsync("get_current_task");
+        Assert.Contains("Add an AppHost", task, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Checks:", task);
+
+        Assert.StartsWith("Hint 1/", await CallAsync("get_hint"));
+        Assert.Contains("Hint 2/", await CallAsync("get_hint"));
+        Assert.Contains("https://aspire.dev/", await CallAsync("get_docs_links"));
+
+        var failing = await CallAsync("run_check");
+        Assert.Contains("FAIL  Has an AppHost project", failing);
+
+        CopyDirectory(Path.Combine(Repo.Curriculum, "tracks", "01-basics", "challenges", "01-add-apphost", "solution"), workspace);
+        var updates = new List<ProgressNotificationValue>();
+        var passing = await CallAsync("run_check", progress: new SyncProgress(updates.Add));
+        Assert.Contains("All 5 checks passed", passing);
+        Assert.Contains(updates, u => u.Message?.StartsWith("Building") == true);
+
+        Assert.Contains("Challenges passed: 1/", await CallAsync("get_progress"));
+        Assert.Contains("[x] basics-add-apphost", await CallAsync("list_challenges"));
+    }
+
+    [Fact]
+    public async Task UnknownChallengeIsExplained() =>
+        Assert.Contains("Unknown challenge 'nope'", await CallAsync("start_challenge", new() { ["id"] = "nope", ["directory"] = workspace }));
+
+    [Fact]
+    public async Task UnknownToolIsAnError()
+    {
+        var error = await Assert.ThrowsAsync<McpProtocolException>(() => client.CallToolAsync("not_a_tool").AsTask());
+        Assert.Contains("not_a_tool", error.Message);
+    }
+
+    [Fact]
+    public async Task BadArgumentsAreToolErrors()
+    {
+        Assert.True((await client.CallToolAsync("start_challenge", new Dictionary<string, object?>())).IsError);
+        Assert.True((await client.CallToolAsync("get_hint", new Dictionary<string, object?> { ["number"] = "two" })).IsError);
+    }
+
+    static void CopyDirectory(string from, string to)
+    {
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
+    }
+
+    // Progress<T> posts to the thread pool, so it can report after the call returns. This doesn't.
+    sealed class SyncProgress(Action<ProgressNotificationValue> report) : IProgress<ProgressNotificationValue>
+    {
+        public void Report(ProgressNotificationValue value)
+        {
+            lock (this)
+            {
+                report(value);
+            }
+        }
+    }
+}

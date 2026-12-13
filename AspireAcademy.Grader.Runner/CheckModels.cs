@@ -28,6 +28,23 @@ public sealed class CheckSpec
     public string? Endpoint { get; set; }
     public int? MinTests { get; set; }
 
+    // false turns a model check around: the thing it describes must not exist. The resource it's on still must.
+    public bool? Present { get; set; }
+
+    // http: request method and JSON body. Runtime checks run in order against one app, so a POST can set up the next GET.
+    public string? Method { get; set; }
+    public string? Body { get; set; }
+    // http: JSON Pointer -> expected value. Strings compare as text, anything else as raw JSON ("12.5", "true").
+    public Dictionary<string, string>? Json { get; set; }
+    // http: required response headers. An empty value only requires the header to exist.
+    public Dictionary<string, string>? Headers { get; set; }
+    public string? NotContains { get; set; }
+    // http: keep retrying for up to this many seconds, for state that changes in the background (a worker, a cache expiry).
+    public int? Within { get; set; }
+
+    // tests: names of folders under the challenge's mutants/. Each one breaks the app, and the learner's tests have to fail on it.
+    public List<string>? Mutants { get; set; }
+
     [JsonIgnore]
     public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http;
 }

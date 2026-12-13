@@ -116,7 +116,7 @@ switch (args[0])
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
-        builder.Services.AddSingleton(academy);
+        builder.Services.AddSingleton(new Academy(catalog, Directory.GetCurrentDirectory(), rememberLastWorkspace: true));
         builder.Services
             .AddMcpServer(o => o.ServerInfo = new() { Name = "aspire-academy", Version = typeof(Academy).Assembly.GetName().Version?.ToString() ?? "0.0.0" })
             .WithStdioServerTransport()

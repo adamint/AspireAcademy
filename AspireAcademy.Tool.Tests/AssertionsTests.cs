@@ -56,6 +56,62 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task PresentFalseRulesThingsOut()
+    {
+        var results = await Evaluate(Shop,
+            new() { Id = "no-ref", Type = "reference", From = "cache", To = "web", Present = false },
+            new() { Id = "has-ref", Type = "reference", From = "web", To = "cache", Present = false },
+            new() { Id = "no-owner", Type = "env", Resource = "ghost", Variable = "X", Present = false },
+            new() { Id = "no-resource", Type = "resource", Resource = "ghost", Present = false });
+
+        Assert.True(results.Single(r => r.Id == "no-ref").Passed);
+        Assert.Contains("rules out", results.Single(r => r.Id == "has-ref").Message);
+        Assert.Contains("No resource named 'ghost'", results.Single(r => r.Id == "no-owner").Message);
+        Assert.True(results.Single(r => r.Id == "no-resource").Passed);
+    }
+
+    [Fact]
+    public async Task HttpCheckSendsBodyAndReadsJsonAndHeaders()
+    {
+        HttpMethod? method = null;
+        string? body = null;
+        using var client = new HttpClient(new Stub(async request =>
+        {
+            method = request.Method;
+            body = request.Content is null ? null : await request.Content.ReadAsStringAsync();
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("[{\"id\":1,\"name\":\"Mug\",\"price\":12.5}]", System.Text.Encoding.UTF8, "application/json"),
+            };
+            response.Headers.Add("Age", "3");
+            return response;
+        })) { BaseAddress = new Uri("http://api") };
+
+        var ok = await CheckRunner.RequestAsync(client, new CheckSpec
+        {
+            Resource = "api", Method = "post", Path = "/products", Body = "{\"name\":\"Mug\"}",
+            Json = new() { ["/0/name"] = "Mug", ["/0/price"] = "12.5" }, Headers = new() { ["Age"] = "" }, NotContains = "secret",
+        }, default);
+        Assert.Null(ok);
+        Assert.Equal(HttpMethod.Post, method);
+        Assert.Equal("{\"name\":\"Mug\"}", body);
+
+        Assert.Equal("POST /products on 'api': /0/price is 12.5, expected 10.",
+            await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Method = "POST", Path = "/products", Json = new() { ["/0/price"] = "10" } }, default));
+        Assert.Contains("nothing at /5/name",
+            await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/products", Json = new() { ["/5/name"] = "Mug" } }, default));
+        Assert.Contains("no 'X-Cache' response header",
+            await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/products", Headers = new() { ["X-Cache"] = "" } }, default));
+        Assert.Contains("contains 'mug', and it shouldn't",
+            await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/products", NotContains = "mug" }, default));
+    }
+
+    sealed class Stub(Func<HttpRequestMessage, Task<HttpResponseMessage>> handle) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => handle(request);
+    }
+
+    [Fact]
     public async Task WaitingForCompletionIsNotWaitingForReady()
     {
         var results = await Evaluate(b =>

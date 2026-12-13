@@ -192,7 +192,7 @@ public static partial class ChallengeGrader
         foreach (var check in challenge.Checks.Where(c => c.Type == CheckTypes.Tests))
         {
             progress?.Invoke($"Running your tests ({check.Path})...");
-            results.Add(await TestCheck.RunAsync(check, root, ct));
+            results.Add(await TestCheck.RunAsync(check, challenge, root, progress, ct));
         }
         return new GradeReport(challenge.Id, results);
     }

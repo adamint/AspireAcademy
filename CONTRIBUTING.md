@@ -88,6 +88,14 @@ Each challenge lives in `curriculum/tracks/<track>/challenges/<id>/`:
 
 Check types are `resource`, `reference`, `waitsFor`, `endpoint`, `env`, `healthCheck`, `parameter`, `volume` and `command` against the app model, `healthy` and `http` against the running app, and `tests`, which runs `dotnet test` on a project in the workspace. Set `mode: publish` to check the publish model instead (runtime checks aren't allowed there).
 
+Grade behavior, not the look of the wiring. A check list that a plausible wrong answer passes isn't done. What's available:
+
+- `present: false` on a model check means the thing must not exist (a dev-only resource in publish mode, a wait that shouldn't be there). The resource that owns it still has to exist.
+- `waitsFor` with `kind: completion` requires `WaitForCompletion` instead of `WaitFor`.
+- `http` takes `method`, a JSON `body`, `json` (JSON Pointer to expected value, like `"/0/price": "12.5"`), `headers` (name to a substring of its value, or `""` to only require the header), `contains`, `notContains` and `within` (seconds to keep retrying, for work that finishes in the background). The app starts once and runtime checks run in file order, so a `POST` can change state that the next `GET` checks. Runtime checks cost the learner about 20 seconds, so only add them when they grade behavior a model check can't.
+- `tests` takes `mutants`: folder names under the challenge's `mutants/`. Each folder is copied over a copy of the learner's workspace to put a bug in the app, and at least one of the learner's tests has to fail on it. Put a one-line description of the bug in `mutant.txt` in the folder; the learner sees it if their tests miss it.
+- `wrongFails` in `challenge.yaml` maps a `wrong/` folder to the check ids it has to fail, so `verify` proves each wrong solution fails for the reason it was written for.
+
 A track can have a `quiz.yaml`. Keep quizzes for things a challenge can't check, like why you'd pick one approach over another. Passing is 80%.
 
 Run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build of the tool at your edits.

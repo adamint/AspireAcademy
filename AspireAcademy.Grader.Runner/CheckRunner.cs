@@ -99,6 +99,94 @@ public static class CheckRunner
         }
     }
 
+    public static async Task<string?> RequestAsync(HttpClient client, CheckSpec check, CancellationToken ct)
+    {
+        var method = new HttpMethod((check.Method ?? "GET").ToUpperInvariant());
+        var path = check.Path ?? "/";
+        var label = $"{method} {path} on '{check.Resource}'";
+        using var request = new HttpRequestMessage(method, path);
+        if (check.Body is not null)
+        {
+            request.Content = new StringContent(check.Body, System.Text.Encoding.UTF8, "application/json");
+        }
+        using var response = await client.SendAsync(request, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        var expected = check.Status ?? 200;
+        if ((int)response.StatusCode != expected)
+        {
+            var snippet = body.Length > 300 ? body[..300] + "..." : body;
+            return $"{label} returned {(int)response.StatusCode}, expected {expected}.{(snippet.Length > 0 ? $" Body: {snippet}" : "")}";
+        }
+        foreach (var (name, value) in check.Headers ?? [])
+        {
+            var values = response.Headers.TryGetValues(name, out var h) ? h : response.Content.Headers.TryGetValues(name, out var c) ? c : null;
+            if (values is null)
+            {
+                return $"{label} has no '{name}' response header.";
+            }
+            if (value.Length > 0 && !values.Any(v => v.Contains(value, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"{label} sent '{name}: {string.Join(", ", values)}', expected it to contain '{value}'.";
+            }
+        }
+        if (check.Contains is not null && !body.Contains(check.Contains, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{label} didn't contain '{check.Contains}'.";
+        }
+        if (check.NotContains is not null && body.Contains(check.NotContains, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{label} contains '{check.NotContains}', and it shouldn't.";
+        }
+        if (check.Json is { Count: > 0 })
+        {
+            JsonElement root;
+            try
+            {
+                root = JsonDocument.Parse(body).RootElement;
+            }
+            catch (JsonException)
+            {
+                return $"{label} didn't return JSON.";
+            }
+            foreach (var (pointer, want) in check.Json)
+            {
+                if (Pointer(root, pointer) is not { } found)
+                {
+                    return $"{label}: the response has nothing at {pointer}.";
+                }
+                var actual = found.ValueKind == JsonValueKind.String ? found.GetString() : found.GetRawText();
+                if (actual != want)
+                {
+                    return $"{label}: {pointer} is {(found.ValueKind == JsonValueKind.String ? $"\"{actual}\"" : actual)}, expected {want}.";
+                }
+            }
+        }
+        return null;
+    }
+
+    // RFC 6901 JSON Pointer, enough for "/0/price" and "/items/2/name".
+    public static JsonElement? Pointer(JsonElement root, string pointer)
+    {
+        var current = root;
+        foreach (var raw in pointer.Split('/', StringSplitOptions.None).Skip(1))
+        {
+            var token = raw.Replace("~1", "/").Replace("~0", "~");
+            if (current.ValueKind == JsonValueKind.Array && int.TryParse(token, out var i) && i >= 0 && i < current.GetArrayLength())
+            {
+                current = current[i];
+            }
+            else if (current.ValueKind == JsonValueKind.Object && current.TryGetProperty(token, out var next))
+            {
+                current = next;
+            }
+            else
+            {
+                return null;
+            }
+        }
+        return current;
+    }
+
     static async Task<CheckResult> EvaluateRuntimeAsync(CheckSpec check, DistributedApplication app, DistributedApplicationModel model, CancellationToken ct)
     {
         if (Assertions.Find(model, check.Resource) is null)
@@ -114,21 +202,16 @@ public static class CheckRunner
             }
 
             using var client = app.CreateHttpClient(check.Resource!, check.Endpoint);
-            using var response = await client.GetAsync(check.Path ?? "/", ct);
-            var expected = check.Status ?? 200;
-            if ((int)response.StatusCode != expected)
+            var deadline = DateTime.UtcNow.AddSeconds(check.Within ?? 0);
+            while (true)
             {
-                return Assertions.Result(check, $"GET {check.Path} on '{check.Resource}' returned {(int)response.StatusCode}, expected {expected}.");
-            }
-            if (check.Contains is not null)
-            {
-                var body = await response.Content.ReadAsStringAsync(ct);
-                if (!body.Contains(check.Contains, StringComparison.OrdinalIgnoreCase))
+                var failure = await RequestAsync(client, check, ct);
+                if (failure is null || DateTime.UtcNow >= deadline)
                 {
-                    return Assertions.Result(check, $"GET {check.Path} on '{check.Resource}' didn't contain '{check.Contains}'.");
+                    return Assertions.Result(check, failure is null || check.Within is null ? failure : $"{failure} (retried for {check.Within}s)");
                 }
+                await Task.Delay(500, ct);
             }
-            return Assertions.Result(check, null);
         }
         catch (OperationCanceledException)
         {

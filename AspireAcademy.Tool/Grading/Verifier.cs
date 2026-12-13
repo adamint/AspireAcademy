@@ -7,12 +7,16 @@ namespace AspireAcademy.Tool.Grading;
 // Maintainer check: every reference solution passes and every deliberately wrong solution fails.
 public static partial class Verifier
 {
-    public sealed record Outcome(string Challenge, string Variant, bool ExpectedPass, GradeReport Report)
+    public sealed record Outcome(string Challenge, string Variant, bool ExpectedPass, GradeReport Report, IReadOnlyList<string>? MustFail = null)
     {
         // A wrong solution has to build and then fail a real challenge check, otherwise it isn't testing anything.
+        // With wrongFails in challenge.yaml, it has to fail exactly those checks.
         public bool Ok => ExpectedPass
             ? Report.Passed
-            : !Report.Passed && Report.Results.Any(r => r.Id == "builds" && r.Passed) && Report.Results.Any(r => r.Id is not ("apphost" or "builds" or "loads") && !r.Passed);
+            : !Report.Passed && Report.Results.Any(r => r.Id == "builds" && r.Passed)
+                && (MustFail is { Count: > 0 }
+                    ? MustFail.All(id => Report.Results.Any(r => r.Id == id && !r.Passed))
+                    : Report.Results.Any(r => r.Id is not ("apphost" or "builds" or "loads") && !r.Passed));
     }
 
     public static async Task<List<Outcome>> VerifyAsync(Challenge challenge, Action<string>? log = null, CancellationToken ct = default)
@@ -23,11 +27,12 @@ public static partial class Verifier
         await Run("solution", expectedPass: true, dest => Materializer.Solution(challenge, dest));
         foreach (var wrong in challenge.WrongDirectories)
         {
-            await Run($"wrong/{Path.GetFileName(wrong)}", expectedPass: false, dest => Materializer.Wrong(challenge, wrong, dest));
+            await Run($"wrong/{Path.GetFileName(wrong)}", expectedPass: false, dest => Materializer.Wrong(challenge, wrong, dest),
+                challenge.WrongFails.GetValueOrDefault(Path.GetFileName(wrong)));
         }
         return outcomes;
 
-        async Task Run(string variant, bool expectedPass, Action<string> materialize)
+        async Task Run(string variant, bool expectedPass, Action<string> materialize, List<string>? mustFail = null)
         {
             var dest = Path.Combine(root, variant.Replace('/', '-'));
             if (Directory.Exists(dest))
@@ -40,7 +45,7 @@ public static partial class Verifier
                 RetargetAspire(dest, version);
             }
             var report = await ChallengeGrader.GradeAsync(challenge, dest, ct: ct);
-            var outcome = new Outcome(challenge.Id, variant, expectedPass, report);
+            var outcome = new Outcome(challenge.Id, variant, expectedPass, report, mustFail);
             outcomes.Add(outcome);
             var failures = string.Join("; ", report.Results.Where(r => !r.Passed).Select(r => $"{r.Id}: {r.Message}"));
             log?.Invoke($"{(outcome.Ok ? "ok  " : "BAD ")} {challenge.Id} {variant}: {(report.Passed ? "passed" : "failed")}{(failures.Length > 0 ? $" ({failures})" : "")}");

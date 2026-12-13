@@ -10,6 +10,10 @@ public static class Assertions
     {
         try
         {
+            if (check.Present == false)
+            {
+                return Result(check, await CheckAbsentAsync(check, model, executionContext));
+            }
             var failure = check.Type switch
             {
                 CheckTypes.Resource => CheckResource(check, model),
@@ -29,6 +33,22 @@ public static class Assertions
         {
             return Result(check, $"Check threw {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    // The owner (the resource, or "from") must exist; then the positive check must fail.
+    static async Task<string?> CheckAbsentAsync(CheckSpec check, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext)
+    {
+        if (check.Type != CheckTypes.Resource && Find(model, check.From ?? check.Resource) is null)
+        {
+            return $"No resource named '{check.From ?? check.Resource}'. Found: {Names(model)}.";
+        }
+        var positive = await EvaluateAsync(new CheckSpec
+        {
+            Id = check.Id, Name = check.Name, Type = check.Type, Resource = check.Resource, Kind = check.Kind, From = check.From, To = check.To,
+            Scheme = check.Scheme, External = check.External, Port = check.Port, TargetPort = check.TargetPort, Variable = check.Variable,
+            Value = check.Value, Contains = check.Contains, Secret = check.Secret, Path = check.Path, Endpoint = check.Endpoint,
+        }, model, executionContext);
+        return positive.Passed ? $"Found something this check rules out: {check.Name}." : null;
     }
 
     public static CheckResult Result(CheckSpec check, string? failure) =>
@@ -101,6 +121,12 @@ public static class Assertions
         if (waits.Count == 0)
         {
             return $"'{c.From}' doesn't wait for '{c.To}'.";
+        }
+        if (c.Kind == "completion")
+        {
+            return waits.Any(a => a.WaitType == WaitType.WaitForCompletion)
+                ? null
+                : $"'{c.From}' waits for '{c.To}' to be ready, not to finish. Use WaitForCompletion.";
         }
         // WaitForCompletion on a long-running service (a broker, a database) means never starting.
         return waits.Any(a => a.WaitType == WaitType.WaitUntilHealthy)

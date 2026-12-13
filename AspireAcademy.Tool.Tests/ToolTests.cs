@@ -53,8 +53,22 @@ public class CatalogTests
                 Assert.False(string.IsNullOrWhiteSpace(check.Id));
                 Assert.False(string.IsNullOrWhiteSpace(check.Name));
                 Assert.Contains(check.Type, tool::AspireAcademy.Grader.Runner.CheckTypes.All);
+                Assert.All(check.Mutants ?? [], m => Assert.True(Directory.Exists(Path.Combine(challenge.MutantsDirectory, m)), $"{challenge.Id} has no mutants/{m}"));
             });
+            var wrongNames = challenge.WrongDirectories.Select(Path.GetFileName).ToList();
+            foreach (var (wrong, ids) in challenge.WrongFails)
+            {
+                Assert.True(wrongNames.Contains(wrong), $"{challenge.Id}: wrongFails names missing wrong/{wrong}");
+                Assert.All(ids, id => Assert.True(challenge.Checks.Any(c => c.Id == id), $"{challenge.Id}: wrongFails names unknown check '{id}'"));
+            }
         }
+    }
+
+    [Fact]
+    public void ListsFailedTestsWithTheirMessages()
+    {
+        var output = "  Failed Bazaar.Tests.StoreTests.ListsProducts [1 s]\n  Error Message:\n   Assert.Equal() Failure: Expected 3, Actual 0\n  Stack Trace:\n";
+        Assert.Equal("- Bazaar.Tests.StoreTests.ListsProducts: Assert.Equal() Failure: Expected 3, Actual 0", TestCheck.FailedTests(output));
     }
 
     [Fact]
