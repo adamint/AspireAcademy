@@ -1,6 +1,8 @@
 # Bazaar
 
-Bazaar after the first two tracks: an Aspire app with an API backed by Postgres, a Redis output cache, a RabbitMQ queue with an order worker, and a web front end.
+Bazaar starts with the catalog and order workflow from Integrations, plus a Vite storefront with a broken catalog proxy.
+
+Use Node.js 22.12 or newer (or 20.19+ on the 20.x line) with npm. The recommendations challenge adds Python 3.11+ with pip and `venv`; it does not need uv.
 
 ```bash
 aspire run

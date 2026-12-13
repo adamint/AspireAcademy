@@ -1,0 +1,1 @@
+The storefront still returns 200, but skips product 1 when rendering the catalog.

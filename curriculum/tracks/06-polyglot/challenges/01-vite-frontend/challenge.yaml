@@ -1,54 +1,62 @@
 id: polyglot-vite-frontend
-title: Run the Vite storefront
+title: Fix the request from the browser
 order: 1
 xp: 125
-summary: Run Bazaar's Vite storefront and give its dev proxy the catalog API address.
+summary: Diagnose why the storefront loads but its same-origin catalog request fails.
 lesson: 01-vite-frontend
 mode: run
 task: |
-  1. Add `Aspire.Hosting.JavaScript` version `17.0.1` to `Bazaar.AppHost`.
-  2. Register the provided `../Bazaar.Storefront` project with `AddViteApp` as `storefront`. Mark its existing HTTP endpoint external.
-  3. Reference `api` from `storefront` and wait for `api` before starting the storefront. The provided Vite config reads `services__api__http__0` and proxies `/api/products` to `/products` on the API.
-  4. With Node.js and npm available, run `aspire run` and open the `storefront` endpoint in the dashboard. Look for the live catalog, including Walnut desk organizer.
-  5. Run `aspire-academy check`. It checks the model without starting npm or the storefront.
+  The `storefront` page loads, but its request for `/api/products` fails. Bazaar's `api` serves `GET /products`, not `GET /api/products`.
+
+  Fix the dev proxy in `Bazaar.Storefront/vite.config.ts`. Keep the browser's existing relative URL in `main.ts`, the API's existing route, and the external `http` endpoint on `storefront`. Vite must use the address Aspire gives it, not a fixed port. Don't enable CORS or serve a copy of the catalog.
+
+  Run `aspire-academy check`. It changes a real catalog price, then checks what comes back through `storefront`.
 hints:
-  - The directory you pass to `AddViteApp` is relative to `Bazaar.AppHost`, not the workspace root.
-  - AddViteApp already creates the HTTP endpoint. WithExternalHttpEndpoints() marks it external without adding a second endpoint.
-  - The storefront needs the API address. Put `WithReference` on `storefront`, with `api` as the argument. `WaitFor` doesn't pass addresses.
+  - Compare the path in the browser's Network tab with the route in Bazaar.Api. Does the API know about the Vite prefix?
+  - Inspect server.proxy in vite.config.ts. Its target comes from services__api__http__0, and the target and path are separate settings.
+  - Tell Vite to rewrite /api/products to /products before sending the request to the target.
 docs:
   - title: Set up JavaScript apps in the AppHost
     url: https://aspire.dev/integrations/frameworks/javascript/
+wrongFails:
+  no-rewrite: [vite-proxies-catalog]
+  fake-catalog: [vite-proxies-catalog]
 checks:
-  - id: storefront-resource
-    name: The storefront is a Vite app
-    type: resource
-    resource: storefront
-    kind: viteApp
-    hint: Register the app with AddViteApp("storefront", ...).
-  - id: storefront-api-reference
-    name: The storefront references the API
-    type: reference
-    from: storefront
-    to: api
-    hint: Add WithReference(api) to the storefront.
-  - id: storefront-waits-for-api
-    name: The storefront waits for the API
-    type: waitsFor
-    from: storefront
-    to: api
-    hint: Add WaitFor(api) to the storefront.
   - id: storefront-http
-    name: The storefront has an external HTTP endpoint
+    name: The storefront keeps its external HTTP endpoint
     type: endpoint
     resource: storefront
     endpoint: http
     scheme: http
     external: true
-    hint: Mark the Vite app's endpoint external with WithExternalHttpEndpoints().
+    hint: Check which endpoint Aspire exposes to the browser on storefront.
   - id: storefront-api-env
-    name: Aspire passes the API HTTP endpoint to the storefront
+    name: Aspire passes the allocated API address to Vite
     type: env
     resource: storefront
     variable: services__api__http__0
     contains: "{api.bindings.http.url}"
-    hint: Reference the API resource with WithReference(api) rather than hardcoding a URL.
+    hint: Check what the storefront references and which process needs the API address.
+  - id: change-catalog-price
+    name: Change the price of a real catalog item
+    type: http
+    resource: api
+    endpoint: http
+    path: /development/catalog/1/price
+    method: PUT
+    body: '{"price":37.25}'
+    status: 204
+    hint: Leave the API and its development fixture in place; the grader changes its catalog before calling Vite.
+  - id: vite-proxies-catalog
+    name: The storefront origin serves the updated catalog
+    type: http
+    resource: storefront
+    endpoint: http
+    path: /api/products
+    headers:
+      Content-Type: application/json
+    json:
+      /0/id: "1"
+      /0/name: Walnut desk organizer
+      /0/price: "37.25"
+    hint: Inspect the Vite proxy target and the exact path it forwards to the API.

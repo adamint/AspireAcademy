@@ -6,34 +6,38 @@ summary: Give Bazaar a local SMTP inbox and let the AppHost tell the API where t
 lesson: 01-custom-resource
 mode: run
 task: |
-  Bazaar has a development-only endpoint for previewing an order email. Connect it to Mailpit so you can see the message without delivering real mail.
+  In `Bazaar.AppHost`, write an `AddMailPit` extension that adds `axllent/mailpit:v1.27.4` as a `MailPitResource`. Target port `1025` on `smtp` and `8025` on `http`; leave host ports unassigned.
 
-  1. In `Bazaar.AppHost`, create `MailPitResource`, a `ContainerResource` that implements `IResourceWithConnectionString`. Build its SMTP URI (`smtp://host:port`) from the named `smtp` endpoint.
-  2. Write an `AddMailPit` extension method that registers the resource with `axllent/mailpit:v1.27.4`. Add an `smtp` endpoint with container target port `1025` and an HTTP endpoint named `http` with container target port `8025`. Let Aspire pick the host ports.
-  3. In `AppHost.cs`, add the resource as `mail` and use `WithReference` on `api`. Keep Mailpit and its reference in run mode, so neither ships with Bazaar. The supplied preview endpoint reads `ConnectionStrings:mail`.
+  Implement `IResourceWithConnectionString` on `MailPitResource` so it supplies `smtp://host:port` from the allocated `smtp` endpoint. Register it as `mail` in `AppHost.cs` and reference it from `api`. Keep both the resource and reference in run mode only. Leave catalog startup independent of mail.
 
-  Run `aspire run`. Copy the API's HTTP URL from the dashboard and POST to `/dev/preview-order-email`. Then open the `mail` HTTP link and look for `Bazaar order preview`.
+  Leave the API and `Bazaar.CapstoneChecks` unchanged. The supplied Development-only `POST /dev/preview-order-email` reads `ConnectionStrings:mail`. The check sends a preview and looks for it in Mailpit's inbox.
 hints:
-  - "Start with `AddResource` and `WithImage` rather than `AddContainer`, which gives you a plain container type."
-  - "Pass the SMTP endpoint's host and port properties to `ReferenceExpression.Create`. Don't use the container's target port as the host port."
-  - "Check `builder.ExecutionContext.IsRunMode` after defining `api`, then add Mailpit and attach the reference inside that branch."
+  - "Which address does the API need: the SMTP listener inside the container or the address allocated to reach it?"
+  - "Use `AddResource` with a `ContainerResource` subclass; get the `smtp` endpoint's host and port properties for `ReferenceExpression.Create`."
+  - "In an `IsRunMode` branch, call `builder.AddMailPit(\"mail\")` and pass the returned builder to `api.WithReference(...)`, not just its endpoint."
 docs:
   - title: Build custom Aspire resources
     url: https://aspire.dev/extensibility/custom-resources/
+parameters:
+  store-name: Bazaar preview
+wrongFails:
+  plain-container: [mailpit-resource, smtp-connection-string, preview-accepted, preview-captured]
+  uses-http-port: [preview-accepted, preview-captured]
+  ships-preview: [preview-local-only]
 checks:
   - id: mailpit-resource
     name: mail is a custom MailPit resource
     type: resource
     resource: mail
     kind: mailPit
-    hint: Register an instance of MailPitResource as mail.
+    hint: Check the resource type registered by AddMailPit, not just the image it runs.
   - id: smtp-endpoint
     name: mail has a named SMTP endpoint targeting port 1025
     type: endpoint
     resource: mail
     endpoint: smtp
     targetPort: 1025
-    hint: Add a named smtp endpoint targeting the SMTP port inside the image.
+    hint: Check the name and container port on the SMTP endpoint.
   - id: inbox-endpoint
     name: mail has a named HTTP endpoint targeting port 8025
     type: endpoint
@@ -41,17 +45,49 @@ checks:
     endpoint: http
     scheme: http
     targetPort: 8025
-    hint: Add the inbox endpoint with WithHttpEndpoint.
+    hint: Check that the inbox endpoint uses HTTP and targets the web listener inside Mailpit.
   - id: api-references-mail
     name: api references mail
     type: reference
     from: api
     to: mail
-    hint: Call WithReference on api with the mail resource.
+    hint: Look for the connection from api to mail in the run-mode branch.
   - id: smtp-connection-string
     name: api receives the mail resource's connection string
     type: env
     resource: api
     variable: ConnectionStrings__mail
-    contains: "{mail.connectionString}"
-    hint: Implement IResourceWithConnectionString so WithReference injects the SMTP URI.
+    value: "{mail.connectionString}"
+    hint: Check what you passed to WithReference. Referencing only the SMTP endpoint does not set the connection string.
+  - id: mail-serving
+    name: Mailpit serves its readiness endpoint
+    type: http
+    resource: mail
+    endpoint: http
+    path: /readyz
+    within: 10
+    hint: Check the image and which port inside it serves HTTP.
+  - id: preview-accepted
+    name: The API sends a preview using the supplied SMTP URI
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email
+    method: POST
+    status: 202
+    hint: Check whether the SMTP URI resolves to the allocated smtp address, not the inbox's HTTP address or the container target port.
+  - id: preview-captured
+    name: Mailpit captured the preview for the buyer
+    type: http
+    resource: mail
+    endpoint: http
+    path: /api/v1/messages
+    json:
+      "/messages/0/Subject": Bazaar order preview
+      "/messages/0/To/0/Address": buyer@bazaar.test
+    hint: Check which SMTP server accepted the message. Success from the API alone doesn't prove it reached this inbox.
+  - id: preview-local-only
+    name: The inbox and its connection string stay out of the publish model
+    type: tests
+    path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
+    hint: Check which branch of AppHost.cs adds the inbox and the API's mail reference.

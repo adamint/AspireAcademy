@@ -1,0 +1,1 @@
+The matched product lookup returns 503 Service Unavailable rather than 404 Not Found for a missing ID.

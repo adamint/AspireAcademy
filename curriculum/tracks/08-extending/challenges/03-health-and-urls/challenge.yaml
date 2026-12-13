@@ -2,19 +2,19 @@ id: extending-health-and-urls
 title: Show when the preview inbox is ready
 order: 3
 xp: 125
-summary: Check Mailpit readiness over HTTP and give the inbox link a name in the dashboard.
+summary: Give the preview inbox a readiness signal and use it to gate a destructive action.
 lesson: 03-health-and-urls
 mode: run
 task: |
-  Give the inbox a readiness signal that checks Mailpit, not just whether its container started.
+  In `AddMailPit`, probe `/readyz` on `http`. Keep the link for that endpoint pointed at `/`, with the label `Preview inbox`.
 
-  1. In `AddMailPit`, add an HTTP health check that requests `/readyz` on the named `http` endpoint.
-  2. Use `WithUrlForEndpoint` to label the existing `http` link `Preview inbox`. Keep it pointed at the inbox root, not at the readiness endpoint.
+  Enable `clear-inbox` only when `mail` is Running and Healthy. It should stay disabled before the first probe result and when Mailpit reports unhealthy. Don't make `api` wait for mail; the catalog doesn't need an inbox.
 
-  Run `aspire run`. Wait for `mail` to show as healthy, open **Preview inbox**, and send another test email from the API. Open `/readyz` on the same host to see the response Aspire checks.
+  Leave `Bazaar.CapstoneChecks` unchanged. The checks exercise the actual command state callback with both healthy and unhealthy snapshots. They also check the probe URL and dashboard link separately.
 hints:
-  - "Mailpit's readiness endpoint is on its HTTP port, not its SMTP port."
-  - "In the URL callback, set `DisplayText`. You don't need to construct a URL from the host and port."
+  - "The address you probe, the link someone opens, and whether they can run a command are three separate decisions."
+  - "Pass `endpointName: \"http\"` to `WithHttpHealthCheck`. In the `WithUrlForEndpoint` callback, change only `DisplayText`."
+  - "Set `HttpCommandOptions.UpdateState` to check both `ResourceSnapshot.State?.Text` and `ResourceSnapshot.HealthStatus`."
 docs:
   - title: HTTP health checks for resources
     url: https://aspire.dev/fundamentals/health-checks/#http-health-checks-for-resources
@@ -22,14 +22,30 @@ docs:
     url: https://aspire.dev/fundamentals/custom-resource-urls/
 parameters:
   store-name: Bazaar preview
+wrongFails:
+  link-without-health-check: [mail-has-health-check, readiness-policy]
+  enabled-while-unhealthy: [readiness-policy]
 checks:
   - id: mail-has-health-check
     name: mail has a health check
     type: healthCheck
     resource: mail
-    hint: Attach an HTTP health check to the MailPit resource.
+    hint: Check whether the AppHost probes Mailpit itself, not the API.
+  - id: api-does-not-wait-for-mail
+    name: The API does not wait for the optional inbox
+    type: waitsFor
+    from: api
+    to: mail
+    present: false
+    hint: A reference supplies the address; the catalog can start without waiting for the inbox.
   - id: mail-is-healthy
     name: Mailpit becomes healthy when it starts
     type: healthy
     resource: mail
-    hint: Check /readyz on the http endpoint. Open the mail console logs if it doesn't start.
+    hint: Check that Mailpit can respond on its allocated HTTP address and that the readiness probe returns 200.
+  - id: readiness-policy
+    name: The probe, dashboard link and command use their own readiness rules
+    type: tests
+    path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
+    minTests: 10
+    hint: Check the probe path, the link label and destination, and the command's UpdateState callback.

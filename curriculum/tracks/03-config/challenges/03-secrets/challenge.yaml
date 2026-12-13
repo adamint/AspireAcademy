@@ -7,13 +7,12 @@ lesson: 03-secrets
 mode: run
 task: |
   1. Declare a secret parameter named `payments-key` in the AppHost.
-  2. Pass it to `api` as `Payments__ApiKey` without writing a value into the repo.
-  3. In development only, add `GET /payments/configured` to Bazaar.Api. Return whether `Payments:ApiKey` is set, not the value.
-  4. Use `aspire secret set` to supply a fake key to the AppHost. Run `aspire run` and verify that the API reports the key is configured.
+  2. Pass it only to `api`, as `Payments__ApiKey`. Don't write a value into the repo, copy it into another resource or log it.
+  3. In Development only, map `GET /payments/configured`. Return `{"configured":true}` for a nonblank `Payments:ApiKey`, and `{"configured":false}` otherwise. Don't return the key.
 hints:
-  - The second argument to `AddParameter` can mark the parameter as secret. Naming it `payments-key` isn't enough.
-  - Pass the parameter builder to `WithEnvironment`, not a string with the same name.
-  - Set `Parameters:payments-key` in the AppHost's secrets, but read `Payments:ApiKey` in Bazaar.Api.
+  - Treat sensitivity, which process receives the value, and what that process outputs as separate decisions.
+  - Pass the parameter builder directly to `WithEnvironment`. Apply it to `api` only.
+  - Read `Payments:ApiKey` inside the Development-only route and return a boolean property.
 docs:
   - title: External parameters
     url: https://aspire.dev/fundamentals/external-parameters/
@@ -21,6 +20,11 @@ docs:
     url: https://aspire.dev/reference/cli/commands/aspire-secret-set/
 parameters:
   payments-key: grader-payment-placeholder
+wrongFails:
+  plain-parameter: [payments-key-is-secret]
+  hard-coded-key: [api-references-payment-key]
+  also-wired-to-worker: [worker-does-not-reference-payment-key]
+  echoes-key: [payment-status]
 checks:
   - id: payments-key-is-secret
     name: The payment key is a secret parameter
@@ -35,3 +39,67 @@ checks:
     variable: Payments__ApiKey
     value: grader-payment-placeholder
     hint: Pass the parameter to `api` with `WithEnvironment("Payments__ApiKey", ...)`.
+  - id: api-references-payment-key
+    name: The API's payment key comes from the parameter
+    type: reference
+    from: api
+    to: payments-key
+    hint: Pass the parameter itself, not the string you used for local testing.
+  - id: web-does-not-reference-payment-key
+    name: The web app doesn't receive the payment parameter
+    type: reference
+    from: web
+    to: payments-key
+    present: false
+    hint: The storefront doesn't call the payments provider.
+  - id: worker-does-not-reference-payment-key
+    name: The worker doesn't receive the payment parameter
+    type: reference
+    from: worker
+    to: payments-key
+    present: false
+    hint: Check every environment variable you added to the order worker, not just one named `Payments__ApiKey`.
+  - id: postgres-does-not-reference-payment-key
+    name: PostgreSQL doesn't receive the payment parameter
+    type: reference
+    from: postgres
+    to: payments-key
+    present: false
+    hint: Keep the payment parameter off infrastructure resources.
+  - id: cache-does-not-reference-payment-key
+    name: Redis doesn't receive the payment parameter
+    type: reference
+    from: cache
+    to: payments-key
+    present: false
+    hint: Keep the payment parameter off infrastructure resources.
+  - id: messaging-does-not-reference-payment-key
+    name: RabbitMQ doesn't receive the payment parameter
+    type: reference
+    from: messaging
+    to: payments-key
+    present: false
+    hint: Keep the payment parameter off infrastructure resources.
+  - id: web-does-not-set-payments-api-key
+    name: The web app has no payment key setting
+    type: env
+    resource: web
+    variable: Payments__ApiKey
+    present: false
+    hint: Remove the payment setting from the storefront, even if it isn't using the parameter.
+  - id: worker-does-not-set-payments-api-key
+    name: The worker has no payment key setting
+    type: env
+    resource: worker
+    variable: Payments__ApiKey
+    present: false
+    hint: Remove the payment setting from the worker, even if it isn't using the parameter.
+  - id: payment-status
+    name: The development route reports presence without echoing the key
+    type: http
+    resource: api
+    path: /payments/configured
+    json:
+      /configured: "true"
+    notContains: grader-payment-placeholder
+    hint: Return the result of the presence check, not the setting.

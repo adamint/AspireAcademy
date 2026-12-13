@@ -10,7 +10,8 @@ static class OrderEndpoints
         app.MapPost("/orders", PlaceOrderAsync);
 
     private static async Task<IResult> PlaceOrderAsync(
-        OrderRequest request, ProductStore store, IConnection connection, CancellationToken cancellationToken)
+        OrderRequest request, ProductStore store, OrderStatusStore orders,
+        IConnection connection, CancellationToken cancellationToken)
     {
         if (request.ProductId <= 0 || request.Quantity <= 0)
         {
@@ -23,16 +24,19 @@ static class OrderEndpoints
         }
 
         var order = new OrderPlaced(Guid.NewGuid(), request.ProductId, request.Quantity);
-        using var publish = OrderTelemetry.StartPublish();
+        await orders.InsertAsync(order.OrderId, order.ProductId, order.Quantity, cancellationToken);
         var options = new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true);
         await using var channel = await connection.CreateChannelAsync(options, cancellationToken);
         await channel.QueueDeclareAsync(QueueName, durable: true, exclusive: false, autoDelete: false,
             cancellationToken: cancellationToken);
-        await channel.BasicPublishAsync(exchange: "", routingKey: QueueName, mandatory: true,
-            basicProperties: new BasicProperties { ContentType = "application/json", Persistent = true },
-            body: JsonSerializer.SerializeToUtf8Bytes(order, JsonOptions),
-            cancellationToken: cancellationToken);
+        using (OrderTelemetry.StartPublish())
+        {
+            await channel.BasicPublishAsync(exchange: "", routingKey: QueueName, mandatory: true,
+                basicProperties: new BasicProperties { ContentType = "application/json", Persistent = true },
+                body: JsonSerializer.SerializeToUtf8Bytes(order, JsonOptions),
+                cancellationToken: cancellationToken);
+        }
         OrderTelemetry.RecordAccepted();
 
         return Results.Accepted(value: order);

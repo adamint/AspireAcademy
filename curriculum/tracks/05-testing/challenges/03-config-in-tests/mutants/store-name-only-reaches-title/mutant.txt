@@ -1,0 +1,1 @@
+The AppHost forwards the store name only to the browser title; the visible heading falls back to Bazaar.

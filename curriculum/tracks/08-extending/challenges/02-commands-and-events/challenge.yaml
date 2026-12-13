@@ -6,33 +6,40 @@ summary: Give the local inbox a reset command and log its assigned URL when Aspi
 lesson: 02-commands-and-events
 mode: run
 task: |
-  Make it easy to start with an empty inbox when trying the same order email again.
+  In `AddMailPit`, set `MP_MAX_MESSAGES` to `50`. Register `clear-inbox` on `mail` with display name `Clear inbox` and a confirmation prompt. It must send `DELETE /api/v1/messages` to the allocated `http` endpoint and report an HTTP error as command failure.
 
-  1. Limit the Mailpit inbox to 50 messages by setting `MP_MAX_MESSAGES` on `mail`.
-  2. Add an HTTP command to `mail`. Name it `clear-inbox`, display it as `Clear inbox`, and give it a confirmation prompt. It should send `DELETE /api/v1/messages` to `mail`'s `http` endpoint.
-  3. Subscribe to `OnResourceEndpointsAllocated` on `mail`. Use the resource logger to log the allocated HTTP URL. Don't send a request in this callback; the endpoint can have an address before Mailpit is ready.
+  Log the allocated HTTP URL on the `mail` resource when its endpoints are allocated. The allocation handler should only log; the destructive request belongs in the command.
 
-  Run `aspire run` and check the `mail` console logs for the allocated URL. Send a preview email, then choose **Clear inbox** on the `mail` row and confirm. Refresh the inbox to see that the preview is gone.
+  Leave `Bazaar.CapstoneChecks` unchanged. The checks allocate a fake address and exercise the registered callback without starting containers or touching an inbox.
 hints:
-  - "Call `WithHttpCommand` on the resource whose endpoint it should contact."
-  - "Set `HttpCommandOptions.Method` explicitly. The default is POST."
-  - "Resolve `ResourceLoggerService` from the event's `Services` and call `GetLogger(resource)` to log on the `mail` row."
+  - "Separate the action an operator requests from the work that can run as soon as the URL exists."
+  - "`WithHttpCommand` defaults to POST. Use `HttpCommandOptions` to change the method and request confirmation."
+  - "Subscribe with `OnResourceEndpointsAllocated`. Use `evt.Services.GetRequiredService<ResourceLoggerService>().GetLogger(resource)` and read the HTTP endpoint there."
 docs:
   - title: Custom HTTP commands
     url: https://aspire.dev/fundamentals/http-commands/
   - title: AppHost eventing
     url: https://aspire.dev/app-host/eventing/
+wrongFails:
+  no-dashboard-command: [clear-inbox-command, inbox-lifecycle]
+  posts-instead-of-deletes: [inbox-lifecycle]
 checks:
   - id: clear-inbox-command
     name: mail has a clear-inbox command
     type: command
     resource: mail
     value: clear-inbox
-    hint: Set the commandName to clear-inbox on the mail resource.
+    hint: Check the stable command name on mail, not its dashboard label.
   - id: inbox-retention
     name: mail keeps at most 50 messages
     type: env
     resource: mail
     variable: MP_MAX_MESSAGES
     value: "50"
-    hint: Set MP_MAX_MESSAGES on mail with WithEnvironment.
+    hint: Check the retention setting on the Mailpit container, not the API.
+  - id: inbox-lifecycle
+    name: The command uses DELETE and allocation logs the actual URL
+    type: tests
+    path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
+    minTests: 4
+    hint: Check the registered command's options and which resource logs the allocated address.

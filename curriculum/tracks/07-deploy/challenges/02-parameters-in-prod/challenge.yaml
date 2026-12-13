@@ -6,18 +6,14 @@ summary: Keep the store name and database password configurable without putting 
 lesson: 02-parameters-in-prod
 mode: publish
 task: |
-  Give the deployment a named input for the PostgreSQL password. The store name should also stay configurable.
+  Use one deployment input for the PostgreSQL server and its clients. Declare a secret named `catalog-password` and use it for `postgres`. Don't put a password in source or appsettings.
+  Keep `store-name` non-secret and wired to `Store__Name` on `web`. Keep `api` and `worker` using `catalogdb` for their database connections.
 
-  1. Keep `store-name` as a non-secret parameter passed to `web` as `Store__Name` in both modes.
-  2. Add a secret parameter named `postgres-password`. Pass it to the `postgres` server when you add the resource. Don't put a password in source or appsettings.
-  3. Keep the API's reference to `catalogdb` so the PostgreSQL integration still produces `ConnectionStrings__catalogdb`.
-  4. Publish again and inspect the inputs in `compose-preview/.env` and the references in `docker-compose.yaml`. Leave the published inputs unfilled for this exercise.
-
-  For `aspire run`, supply a local password through the AppHost's user secrets or the dashboard. If you already have a PostgreSQL volume, use its existing password or work in a fresh workspace.
+  Publish to `aspire-output/parameters`. In `docker-compose.yaml`, follow the server's password and the clients' database connection strings back to the same unfilled entry in `.env`. There should be no separate `postgres-password` input.
 hints:
-  - "Declare what the app needs in both modes. Supply its value in the environment where you use it."
-  - "`AddParameter` has a `secret` argument. `AddPostgres` accepts a parameter resource as its `password` argument."
-  - "The API gets its connection string from the `catalogdb` reference. It doesn't need a second copy of the password."
+  - "If you set only the server's environment variable, what would the clients' connection strings still use?"
+  - "Look for the PostgreSQL hosting API that takes a password parameter rather than a string."
+  - "Pass AddParameter(\"catalog-password\", secret: true) as the password argument to AddPostgres. Leave the clients' catalogdb references in place."
 docs:
   - title: External parameters
     url: https://aspire.dev/fundamentals/external-parameters/
@@ -25,7 +21,8 @@ docs:
     url: https://aspire.dev/integrations/databases/postgres/postgres-host/
 parameters:
   store-name: Grader Test Market
-  postgres-password: grader-only-db-input
+  catalog-password: grader-only-db-input
+  postgres-password: grader-fallback-db-input
 checks:
   - id: store-name-input
     name: The publish model keeps store-name as a non-secret parameter
@@ -39,24 +36,48 @@ checks:
     resource: web
     variable: Store__Name
     value: Grader Test Market
-    hint: Pass the store-name parameter to Store__Name on web in both modes.
+    hint: Check where web gets Store__Name; it must use the supplied value, not a store name literal.
   - id: database-secret
-    name: The publish model has a secret named postgres-password
+    name: The publish model has a secret named catalog-password
     type: parameter
-    resource: postgres-password
+    resource: catalog-password
     secret: true
-    hint: Add postgres-password with secret set to true outside any run-only condition.
+    hint: Check the name, secret flag and execution mode of the database password parameter.
   - id: postgres-uses-input
     name: PostgreSQL gets the supplied password in publish mode
     type: env
     resource: postgres
     variable: POSTGRES_PASSWORD
     value: grader-only-db-input
-    hint: Pass the postgres-password parameter to AddPostgres as its password argument.
+    hint: Check which input populates POSTGRES_PASSWORD on the server.
   - id: api-gets-catalog-connection
     name: The API gets the catalog database connection from the publish model
     type: env
     resource: api
     variable: ConnectionStrings__catalogdb
     value: "{catalogdb.connectionString}"
-    hint: Keep the API's reference to catalogdb rather than replacing it with a connection string literal.
+    hint: Check the source of the API's catalog connection instead of setting a connection string by hand.
+  - id: worker-gets-catalog-connection
+    name: The worker gets the same catalog connection
+    type: env
+    resource: worker
+    variable: ConnectionStrings__catalogdb
+    value: "{catalogdb.connectionString}"
+    hint: The worker updates order status in catalogdb. Keep its database reference too.
+  - id: api-uses-catalog-password
+    name: The API's catalog reference uses the same password input as the server
+    type: env
+    resource: api
+    variable: CATALOGDB_PASSWORD
+    value: grader-only-db-input
+    hint: Check the parameter used by AddPostgres. An environment override changes the server only, not the catalog connection properties.
+  - id: worker-uses-catalog-password
+    name: The worker's catalog reference uses the same password input as the server
+    type: env
+    resource: worker
+    variable: CATALOGDB_PASSWORD
+    value: grader-only-db-input
+    hint: Inspect the password source behind catalogdb rather than adding a separate credential to the worker.
+wrongFails:
+  run-only-parameters: [store-name-input, storefront-uses-input, database-secret, postgres-uses-input, api-uses-catalog-password, worker-uses-catalog-password]
+  divergent-password-inputs: [api-uses-catalog-password, worker-uses-catalog-password]

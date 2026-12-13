@@ -7,18 +7,17 @@ var paymentsKey = builder.AddParameter("payments-key", secret: true);
 var reportingDsn = builder.AddParameter("reporting-dsn", secret: true);
 var reporting = builder.AddConnectionString("reporting", ReferenceExpression.Create($"{reportingDsn}"));
 var postgres = builder.AddPostgres("postgres")
-    .WithDataVolume()
-    .WithLifetime(ContainerLifetime.Persistent)
-    .WithPgWeb();
+    .WithDataVolume();
 var catalogdb = postgres.AddDatabase("catalogdb");
 var cache = builder.AddRedis("cache");
 var messaging = builder.AddRabbitMQ("messaging");
 var shipping = builder.AddExternalService("shipping",
-    builder.Configuration["Shipping:Url"] ?? "https://shipping.example/");
+    builder.Configuration["Parameters:shipping-url"] ?? "https://shipping.example/v1/");
 
 var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
-    .WithEndpoint("http", endpoint => endpoint.Port = 5310)
+    .WithEndpoint("http", endpoint => endpoint.Port = 5310, createIfNotExists: false)
     .WithHttpEndpoint(name: "diagnostics")
+    .WithEndpoint("diagnostics", endpoint => endpoint.ExcludeReferenceEndpoint = true, createIfNotExists: false)
     .WithHttpHealthCheck("/health")
     .WithReference(catalogdb)
     .WaitFor(catalogdb)
@@ -38,6 +37,8 @@ builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
     .WithEnvironment("Store__Name", storeName);
 
 builder.AddDotnetProject("worker", "../Bazaar.Worker/Bazaar.Worker.csproj")
+    .WithReference(catalogdb)
+    .WaitFor(catalogdb)
     .WithReference(messaging)
     .WaitFor(messaging);
 

@@ -1,9 +1,9 @@
 # Bazaar
 
-Bazaar after the first two tracks: an Aspire app with an API backed by Postgres, a Redis output cache, a RabbitMQ queue with an order worker, and a web front end.
+Bazaar starts from the Integrations snapshot. This track adds a local order-preview inbox without changing how Bazaar places or processes orders.
 
 ```bash
-aspire run
+aspire-academy task
 ```
 
-Run `aspire-academy task` to see what this track asks you to do next.
+Start the next challenge in this same workspace.

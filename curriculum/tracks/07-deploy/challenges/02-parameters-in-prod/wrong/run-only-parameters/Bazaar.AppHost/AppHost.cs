@@ -3,11 +3,14 @@ var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDockerComposeEnvironment("compose");
 
 var postgres = (builder.ExecutionContext.IsRunMode
-        ? builder.AddPostgres("postgres", password: builder.AddParameter("postgres-password", secret: true))
+        ? builder.AddPostgres("postgres", password: builder.AddParameter("catalog-password", secret: true))
         : builder.AddPostgres("postgres"))
-    .WithDataVolume()
-    .WithLifetime(ContainerLifetime.Persistent)
-    .WithPgWeb();
+    .WithDataVolume();
+if (builder.ExecutionContext.IsRunMode)
+{
+    postgres.WithPgWeb();
+}
+
 var catalogdb = postgres.AddDatabase("catalogdb");
 var cache = builder.AddRedis("cache");
 var messaging = builder.AddRabbitMQ("messaging");
@@ -33,7 +36,9 @@ if (builder.ExecutionContext.IsRunMode)
 }
 
 builder.AddDotnetProject("worker", "../Bazaar.Worker/Bazaar.Worker.csproj")
-    .WithReference(messaging)
+    .WithReference(catalogdb)
+    .WaitFor(catalogdb)
+    .WithDeploymentBroker(messaging)
     .WaitFor(messaging);
 
 builder.Build().Run();

@@ -2,9 +2,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var storeName = builder.AddParameter("store-name");
 var postgres = builder.AddPostgres("postgres")
-    .WithDataVolume()
-    .WithLifetime(ContainerLifetime.Persistent)
-    .WithPgWeb();
+    .WithDataVolume();
 var catalogdb = postgres.AddDatabase("catalogdb");
 var cache = builder.AddRedis("cache");
 var messaging = builder.AddRabbitMQ("messaging");
@@ -32,6 +30,8 @@ builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
     .WithEnvironment("Store__Name", storeName);
 
 builder.AddDotnetProject("worker", "../Bazaar.Worker/Bazaar.Worker.csproj")
+    .WithReference(catalogdb)
+    .WaitFor(catalogdb)
     .WithReference(messaging)
     .WaitFor(messaging);
 

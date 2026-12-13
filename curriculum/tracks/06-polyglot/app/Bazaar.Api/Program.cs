@@ -7,6 +7,7 @@ builder.AddRedisOutputCache("cache");
 builder.AddRabbitMQClient("messaging");
 builder.Services.AddSingleton<ProductStore>();
 builder.Services.AddSingleton<OrderStatusStore>();
+builder.Services.AddRecommendations();
 
 var app = builder.Build();
 
@@ -16,6 +17,11 @@ app.UseOutputCache();
 app.MapDefaultEndpoints();
 app.MapAcademyFixtures();
 app.MapOrderEndpoints();
+
+if (app.Configuration.GetSection("services:recommendations").Exists())
+{
+    app.MapRecommendationEndpoints();
+}
 
 app.MapGet("/products", (ProductStore store, CancellationToken ct) => store.ListAsync(ct))
     .CacheOutput(policy => policy.Tag("catalog").Expire(TimeSpan.FromMinutes(2)));

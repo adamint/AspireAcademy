@@ -4,34 +4,16 @@ order: 1
 challenge: config-endpoints
 ---
 
-The store can find `api` by name, but the terminal scripts we use to poke the catalog still need a URL. Give them a predictable local port. While we're here, give the API a second, named endpoint and let customers reach the web app over HTTPS.
-
-Start `config-endpoints` in a fresh workspace. It starts where the integrations track left off, with PostgreSQL, Redis, RabbitMQ and the worker already wired up.
-
-## Change the port callers use
-
-`Bazaar.Api/Properties/launchSettings.json` gives the API an HTTP endpoint. Aspire reads that profile when it adds the project. To change the port Aspire exposes, edit the existing endpoint in the AppHost:
+Pin the API address local scripts call, but leave the API's listening port alone. The active launch profile already supplies `http`; edit that binding rather than defining another one.
 
 ```csharp
-catalog.WithEndpoint("http", endpoint => endpoint.Port = 5400);
+.WithEndpoint("http", endpoint => endpoint.Port = 5310, createIfNotExists: false)
 ```
 
-Here `catalog` is an example project resource. `Port` is what callers use; `TargetPort` is what the service itself listens on behind the proxy. For Bazaar, set the API's HTTP endpoint to `5310` and leave the target alone. The store still uses service discovery, so there's nothing to change in `Bazaar.Web/Program.cs`.
+For this proxied binding, `Port` is where the Aspire proxy accepts requests. `TargetPort` is where the proxy sends them. `createIfNotExists: false` leaves the model unchanged if the name doesn't match.
 
-If the AppHost reports that the port is in use, check for another copy of Bazaar or a script that left a listener running. A dynamic port doesn't have that problem, which is why I'd only pin one where someone actually needs it.
+Add `diagnostics` as a second HTTP binding on the same API. Mark it `ExcludeReferenceEndpoint` so `WithReference(api)` doesn't advertise `diagnostics` to `web`. Both bindings still serve `/products/5`; the name doesn't protect a route or make it admin-only.
 
-## Give the second endpoint a name
+Add HTTPS to the active web launch profile. `WithExternalHttpEndpoints()` marks existing bindings; it doesn't create one. Leave that setting on `web`, not `api`. See [inner-loop networking](https://aspire.dev/fundamentals/networking-overview/).
 
-`WithHttpEndpoint(name: "management")` adds another endpoint, rather than modifying `http`. Give Bazaar's second endpoint the name `diagnostics`. It goes to the same API process, so `/health` is available there without adding a route. The name doesn't make this an admin-only listener. A separate access policy would take more than a second port.
-
-## Expose the store, not the API
-
-Add an `https://localhost:...` URL alongside the HTTP URL in the web project's active launch profile. Separate them with a semicolon. `WithExternalHttpEndpoints()` is already on `web`: it marks both HTTP and HTTPS endpoints as external, but it doesn't create either one. Keep that call on `web` only. In a deployment that honors external endpoints, that's the store's ingress, not the catalog API's.
-
-See [how Aspire handles endpoints and proxies](https://aspire.dev/fundamentals/networking-overview/).
-
-## Try it
-
-Run `dotnet dev-certs https --trust` if your local development certificate isn't trusted, then run `aspire run`. Once the API is healthy, try `curl http://localhost:5310/products`. Use the dashboard's `diagnostics` URL to request `/health` and open the store from the HTTPS URL on `web`. The store should still show the catalog.
-
-Stop the app and run `aspire-academy check`.
+From your Bazaar workspace, run `aspire-academy start config-endpoints`. Make the changes and run `aspire-academy check`. What does the check catch if the default reference still advertises `diagnostics`?

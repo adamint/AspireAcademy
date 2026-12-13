@@ -4,24 +4,20 @@ order: 3
 challenge: testing-config-in-tests
 ---
 
-Bazaar's storefront uses the store name from the AppHost. There's a catch: both the AppHost default and the storefront's fallback are `Bazaar`. A test that looks for `Bazaar` passes even if you delete the environment variable wiring. Use a different name in the test so you can tell whether the setting actually made it across.
+Test that the AppHost parameter reaches the storefront heading. Run `aspire-academy start testing-config-in-tests` in your Bazaar workspace.
 
-## Override the parameter at the AppHost
+The configured default and `web`'s fallback are both `Bazaar`. Asserting only `<h1>Bazaar</h1>` won't tell you whether the binding works. Keep that default case in the existing fixture; start a second AppHost for the non-default case.
 
-The default lives at `Parameters:store-name` in AppHost configuration. The AppHost reads it with `AddParameter("store-name")` and passes it to `web` via `WithEnvironment("Store__Name", storeName)`. The storefront reads `Store:Name`. Those names are different because one is the AppHost's parameter key and the other is the consuming service's configuration key.
+## Override the input, not the consumer
 
-Pass the override when you **create** the testing builder, before it builds the model. AppHost command-line arguments can override a setting from `appsettings.json`. For example, `--Parameters:store-name=Night Market` would be one element in the builder's argument array. Don't add shell quotes inside the C# string. When you pass an array directly, the space is already part of that element.
+Pass the override when the helper creates the testing builder, before `BuildAsync`. It's one argument, including the space:
 
-It would also be possible to replace the environment variable on the `web` resource in a test. That's useful if all you want to test is the storefront's handling of a setting. Here we want to verify the AppHost wiring too, so start the test one step upstream, at the parameter.
+```csharp
+await using var app = await BazaarFixture.StartAsync("--Parameters:store-name=Harbor Market");
+```
 
-## Give the override its own AppHost
-
-The other three facts share a fixture. Leave that instance alone: the `web` process already got its environment when it started. Use the fixture's startup method to start a separate app with the override, and use `await using` to dispose that app in the test. Keep the test-only catalog persistence opt-out in both runs. The supplied test project runs test classes serially so the two AppHosts don't start at the same time.
-
-Wait for `web`, request the page, and assert the heading, not just a word in the HTML. This distinguishes what the shopper sees from a value that only made it into the page title. The prior tests will still exercise Bazaar with its usual configuration.
-
-See [Advanced testing scenarios](https://aspire.dev/testing/advanced-testing-scenarios/) for other ways to configure an AppHost in a test.
+Setting `Store__Name` directly on `web` would test the storefront, but not the AppHost binding. Changing the parent's configuration after `web` starts doesn't change that process's environment. Keep the two runs separate: the supplied project runs classes serially, and `await using` tears down the override's AppHost when the fact ends.
 
 ## Try it
 
-Run `aspire run` and check that the storefront still says `Bazaar`. Stop it and run `dotnet test Bazaar.Tests --filter FullyQualifiedName~StoreNameTests` for just the override test. Try removing the argument and rerun it: the heading should no longer match. Restore the argument, run the full test project, then run `aspire-academy check`.
+Assert `<h1>Harbor Market</h1>` on the override's home page and run `aspire-academy check`. It tries a broken binding that forwards the custom name to the browser title but not the heading.

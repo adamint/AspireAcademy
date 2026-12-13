@@ -6,27 +6,35 @@ summary: Start Bazaar from an xUnit test and check that the home page displays a
 lesson: 01-first-test
 mode: run
 task: |
-  Use the supplied `Bazaar.Tests` project. If you're carrying over a workspace from another track, save your changes and run `aspire-academy start testing-first-test --reset` to get it.
+  Use the supplied `Bazaar.Tests` project.
 
-  1. Make PostgreSQL persistence and pgweb conditional on `Bazaar:PersistCatalog`, defaulting to `true`, in `Bazaar.AppHost/AppHost.cs`. Keep the PostgreSQL server and database in both modes.
-  2. Expose the AppHost's top-level `Program` type by adding `public partial class Program { }` after `builder.Build().Run()`.
-  3. In a `BazaarFixture` xUnit class fixture, use `DistributedApplicationTestingBuilder.CreateAsync<Program>` to pass `--Bazaar:PersistCatalog=false`, build and start the app. Let the fixture accept additional AppHost arguments, and dispose the built app at the end.
-  4. Write a fact that uses the fixture, waits for `web` to be healthy, requests `/` through `CreateHttpClient("web")`, and asserts the response includes `Walnut desk organizer`.
+  1. In `Bazaar.AppHost/AppHost.cs`, attach the named PostgreSQL volume only when `Bazaar:PersistCatalog` is `true` (the default). Keep `postgres` and `catalogdb` in both cases. Expose the AppHost entry point with `public partial class Program { }`.
+  2. Write an xUnit class fixture named `BazaarFixture`. Give it a `StartAsync` helper that accepts AppHost arguments and always disables the catalog volume. Build and start the app, wait for `web` to be healthy with a deadline, and have the fixture dispose the app after the class finishes.
+  3. In a partial test class named `BazaarTests`, use the fixture's `CreateHttpClient("web")` client to GET `/`. Assert that the page contains `Walnut desk organizer`, not just that the request succeeded.
 
-  With Docker running, use `aspire run` to see the product on the storefront. Stop that run, then use `dotnet test Bazaar.Tests` to start Bazaar from the test instead.
+  With Docker running, run `aspire-academy check`.
 hints:
-  - "Wrap `WithDataVolume`, `WithLifetime(ContainerLifetime.Persistent)`, and `WithPgWeb` in one condition. Leave the calls that register Postgres and `catalogdb` outside it."
-  - "Use xUnit v2's `IAsyncLifetime` to start and dispose the app in the fixture and `IClassFixture<BazaarFixture>` to inject it into the test class."
-  - "Call `WaitForResourceHealthyAsync` with a cancellation token before sending the first request."
+  - "Would your test fail if the page still loaded but the product was missing?"
+  - "Keep `AddPostgres` and `AddDatabase` outside the condition. The test needs a database, just not your existing data."
+  - "Use `IAsyncLifetime` on the fixture, `IClassFixture<BazaarFixture>` on the test class, and `WaitForResourceHealthyAsync` before making the fixture available."
 docs:
   - title: Write your first test
     url: https://aspire.dev/testing/write-your-first-test/
   - title: Manage the AppHost in tests
     url: https://aspire.dev/testing/manage-app-host/
 checks:
+  - id: local-catalog-volume
+    name: Normal runs keep the PostgreSQL data volume
+    type: volume
+    resource: postgres
+    path: /var/lib/postgresql
+    hint: The AppHost should still attach the volume when Bazaar:PersistCatalog is unset.
   - id: storefront-test
-    name: At least one Bazaar integration test passes
+    name: The storefront test catches a missing product
     type: tests
     path: Bazaar.Tests
     minTests: 1
-    hint: Run dotnet test Bazaar.Tests and check that the fact reaches the storefront and finds the seeded name.
+    mutants: [storefront-omits-product]
+    hint: Check what the response body says about the seeded product after a successful request.
+wrongFails:
+  status-only: [storefront-test]

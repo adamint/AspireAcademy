@@ -25,7 +25,7 @@ app.MapGet("/", async (IHttpClientFactory clients, IConfiguration config, Cancel
     html.Append($"<h1>{WebUtility.HtmlEncode(storeName)}</h1><ul>");
     foreach (var product in products)
     {
-        html.Append($"<li>{WebUtility.HtmlEncode(product.Name)}: ${product.Price:0.00}</li>");
+        html.Append(FormattableString.Invariant($"<li>{WebUtility.HtmlEncode(product.Name)}: ${product.Price:0.00}</li>"));
     }
     html.Append("</ul>");
     return Results.Content(html.ToString(), "text/html");

@@ -16,6 +16,8 @@ var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
     .WithReference(messaging)
     .WaitFor(messaging);
 
+builder.AddRecommendations(api);
+
 builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
     .WithExternalHttpEndpoints()
     .WithHttpHealthCheck("/health")
@@ -28,5 +30,11 @@ builder.AddDotnetProject("worker", "../Bazaar.Worker/Bazaar.Worker.csproj")
     .WaitFor(catalogdb)
     .WithReference(messaging)
     .WaitFor(messaging);
+
+builder.AddViteApp("storefront", "../Bazaar.Storefront")
+    .WithExternalHttpEndpoints()
+    .WithHttpHealthCheck("/")
+    .WithReference(api)
+    .WaitFor(api);
 
 builder.Build().Run();

@@ -6,18 +6,15 @@ summary: Add a Docker Compose target and keep the storefront reachable from outs
 lesson: 01-compose
 mode: publish
 task: |
-  Bazaar runs locally. Give Aspire a target so it can generate a Compose file from the same AppHost.
+  Add `Aspire.Hosting.Docker` version `17.0.1` and a Docker Compose environment named `compose` to `Bazaar.AppHost`.
+  Keep `web` reachable from the host and `api` reachable only from inside the Compose network. Keep the PostgreSQL browser `pgweb` for local runs only.
+  If your existing `worker` still calls `.WithReference(messaging)`, swap that call on `worker` for the provided `.WithDeploymentBroker(messaging)` helper and keep both waits.
 
-  1. Add `Aspire.Hosting.Docker` version `17.0.1` to `Bazaar.AppHost`.
-  2. Add a Docker Compose environment named `compose`. Make sure it exists in the publish model.
-  3. Keep the `web` HTTP endpoint external. Leave `api` internal.
-  4. Run `aspire publish -o ./compose-preview` and inspect `compose-preview/docker-compose.yaml`. Look for the `web` service's published port.
-
-  Run `aspire run` to confirm the same AppHost still opens the storefront from the dashboard. No deployment is needed.
+  Publish to `aspire-output/compose`. Inspect the `web` and `api` service entries and run `aspire-academy check`. Don't start the stack.
 hints:
-  - "A deployment target is a resource in the AppHost, not a flag on `aspire publish`."
-  - "The Docker integration provides `AddDockerComposeEnvironment`. Don't put the environment inside an `IsRunMode` branch."
-  - "`WithExternalHttpEndpoints()` is already on `web` in the starter. Keep it there."
+  - "Compare the endpoint declarations on web and api. Which one needs a host port?"
+  - "Apply the run-only condition to the PostgreSQL browser, not to PostgreSQL or the deployment target."
+  - "Use AddDockerComposeEnvironment(\"compose\") and call postgres.WithPgWeb() inside an IsRunMode branch."
 docs:
   - title: Deploy to Docker Compose
     url: https://aspire.dev/deployment/docker-compose/
@@ -29,7 +26,7 @@ checks:
     type: resource
     resource: compose
     kind: dockerComposeEnvironment
-    hint: Add a Docker Compose environment named compose outside any run-only condition.
+    hint: Check the name of the deployment target and whether it is added during publish.
   - id: storefront-external
     name: The storefront's HTTP endpoint is external in the publish model
     type: endpoint
@@ -37,7 +34,7 @@ checks:
     endpoint: http
     scheme: http
     external: true
-    hint: Keep .WithExternalHttpEndpoints() on the web resource.
+    hint: Check the web project's HTTP endpoint and whether it is marked external.
   - id: api-internal
     name: The API's HTTP endpoint remains internal in the publish model
     type: endpoint
@@ -45,4 +42,26 @@ checks:
     endpoint: http
     scheme: http
     external: false
-    hint: Mark web as external, not api.
+    hint: Keep the API's existing HTTP endpoint available inside the Compose network.
+  - id: api-has-no-external-endpoints
+    name: No API endpoint is marked external
+    type: endpoint
+    resource: api
+    external: true
+    present: false
+    hint: Look for an extra HTTPS, debug or other external endpoint on api, not just its http endpoint.
+  - id: storefront-keeps-api-reference
+    name: The storefront still references the internal API
+    type: reference
+    from: web
+    to: api
+    hint: Check service discovery between web and api; it shouldn't need a host port.
+  - id: no-pgweb-in-publish-model
+    name: The publish model does not contain pgweb
+    type: resource
+    resource: pgweb
+    present: false
+    hint: Check which execution mode adds the PostgreSQL browser resource.
+wrongFails:
+  no-publish-target: [compose-target]
+  api-ingress-and-dev-tool: [api-has-no-external-endpoints, no-pgweb-in-publish-model]

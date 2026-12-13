@@ -1,9 +1,9 @@
 # Bazaar
 
-Bazaar after the first two tracks: an Aspire app with an API backed by Postgres, a Redis output cache, a RabbitMQ queue with an order worker, and a web front end.
+Bazaar starts this track with a PostgreSQL catalog, Redis output caching, and a RabbitMQ order worker that records status in PostgreSQL.
 
 ```bash
-aspire run
+aspire-academy start config-endpoints
 ```
 
-Run `aspire-academy task` to see what this track asks you to do next.
+Keep this workspace for `config-external-service`, `config-secrets`, and `config-connection-string`. Run `aspire-academy task` for the current challenge and `aspire-academy check` to grade it. The check supplies the partner fixture and synthetic credentials; you don't need your own.

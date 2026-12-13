@@ -9,12 +9,12 @@ task: |
   1. Declare a secret parameter named `reporting-dsn` for an existing PostgreSQL connection string.
   2. Model `reporting` with the expression overload of `AddConnectionString`, using the parameter as the whole connection string.
   3. Reference `reporting` from `api`. Keep the existing `catalogdb` reference. Don't start a new database or add a wait for `reporting`.
-  4. In development only, add `GET /reporting/database` in Bazaar.Api. Connect using `GetConnectionString("reporting")` and read `current_database()` on request, not at startup.
-  5. If you have a test database, supply its connection string with `aspire secret set`, run `aspire run`, and call the new route. Otherwise run the model check without a live reporting database.
+  4. In Development only, map `GET /reporting/database`. Read `GetConnectionString("reporting")` on each request and query `current_database()`. Return the result as `{"database":"..."}`.
+  5. Return a generic 503 titled `Reporting database unavailable.` if the DSN is missing or invalid or opening or querying the database fails. Don't include the DSN or exception details in the response. The catalog must stay available.
 hints:
-  - Wrap the secret parameter in `ReferenceExpression.Create` and pass the resulting expression to `AddConnectionString`.
-  - Call `WithReference` on `api` to create `ConnectionStrings__reporting`; don't set that variable with `WithEnvironment`.
-  - Bazaar.Api already has Npgsql. Open a separate connection for the reporting query rather than replacing the catalog data source.
+  - The reporting team owns the server. Bazaar needs a configuration value, not another running resource.
+  - Use `ReferenceExpression.Create` with the parameter as its only value and reference the resulting connection string resource from `api`.
+  - Bazaar.Api already has Npgsql. Open a separate connection from the reporting DSN in the route rather than using the catalog data source.
 docs:
   - title: External parameters and connection strings
     url: https://aspire.dev/fundamentals/external-parameters/
@@ -22,7 +22,11 @@ docs:
     url: https://aspire.dev/reference/api/csharp/aspire.hosting/connectionstringbuilderextensions/methods/#addconnectionstring
 parameters:
   payments-key: grader-payment-placeholder
-  reporting-dsn: Host=reporting.example;Database=reports
+  reporting-dsn: Host=127.0.0.1;Port=1;Database=aa_reporting_unavailable;Username=fixture;Timeout=2
+wrongFails:
+  manual-environment: [api-references-reporting, api-gets-reporting-connection-string]
+  points-reporting-at-catalog: [reporting-references-dsn, reporting-unavailable]
+  canned-db-name: [reporting-uses-second-database]
 checks:
   - id: reporting-is-connection-string
     name: Reporting is a connection string resource
@@ -47,4 +51,76 @@ checks:
     type: env
     resource: api
     variable: ConnectionStrings__reporting
+    value: "{reporting.connectionString}"
     hint: Reference the connection string resource on `api` so Aspire supplies `ConnectionStrings__reporting`.
+  - id: reporting-references-dsn
+    name: Reporting gets its connection string from the secret parameter
+    type: reference
+    from: reporting
+    to: reporting-dsn
+    hint: Check which value the expression interpolates. The reporting database isn't `catalogdb`.
+  - id: api-keeps-catalog
+    name: The API still gets the original catalog connection
+    type: env
+    resource: api
+    variable: ConnectionStrings__catalogdb
+    value: "{catalogdb.connectionString}"
+    hint: Keep the original catalog reference alongside the reporting reference.
+  - id: api-does-not-wait-for-reporting
+    name: The API doesn't wait for reporting
+    type: waitsFor
+    from: api
+    to: reporting
+    present: false
+    hint: A reporting outage shouldn't prevent the catalog API from starting.
+  - id: reporting-unavailable
+    name: An unreachable reporting database returns a generic 503
+    type: http
+    resource: api
+    path: /reporting/database
+    status: 503
+    json:
+      /title: Reporting database unavailable.
+    notContains: aa_reporting_unavailable
+    hint: Open the reporting connection inside the handler and check the response when opening it fails.
+  - id: catalog-stays-available
+    name: The catalog still serves products when reporting is down
+    type: http
+    resource: api
+    path: /products/5
+    json:
+      /id: "5"
+      /name: Cast iron skillet
+    hint: Keep catalog queries on the catalog data source, regardless of reporting configuration.
+  - id: reporting-fixture-selects-first-database
+    name: The fixture points the reporting DSN at a working database
+    type: http
+    resource: api
+    method: POST
+    path: /development/reporting/use/postgres
+    status: 204
+    hint: Keep the supplied AcademyFixtures.cs and pass the reporting DSN through unchanged.
+  - id: reporting-uses-first-database
+    name: Reporting returns the database selected by the supplied DSN
+    type: http
+    resource: api
+    path: /reporting/database
+    json:
+      /database: postgres
+    hint: Run `current_database()` using the reporting connection, not the catalog data source.
+  - id: reporting-fixture-selects-second-database
+    name: The fixture switches the reporting DSN again
+    type: http
+    resource: api
+    method: POST
+    path: /development/reporting/use/template1
+    status: 204
+    hint: Keep the fixture in place; it changes only the reporting configuration.
+  - id: reporting-uses-second-database
+    name: Reporting follows the changed DSN on the next request
+    type: http
+    resource: api
+    path: /reporting/database
+    json:
+      /database: template1
+    hint: Read the current reporting configuration on each request and return the query result.

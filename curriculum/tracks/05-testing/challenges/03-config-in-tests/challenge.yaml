@@ -2,29 +2,31 @@ id: testing-config-in-tests
 title: Test an AppHost parameter override
 order: 3
 xp: 125
-summary: Start a separate AppHost with a test-only store name and check the storefront heading.
+summary: Prove the storefront uses both the default name and an override passed through the AppHost.
 lesson: 03-config-in-tests
 mode: run
 task: |
-  The AppHost passes `store-name` to `web` through `Store__Name`. Add a test that checks the whole path.
+  Test both headings without changing the app or its settings.
 
-  1. In a separate `StoreNameTests` class, start a fresh AppHost using the fixture's startup method. Pass an argument overriding `Parameters:store-name` with `Harbor Market`. Keep the startup method's catalog persistence opt-out.
-  2. Wait for `web`, request `/`, and verify the visible heading is `<h1>Harbor Market</h1>`. Dispose this AppHost in the test.
-  3. Leave the on-disk default and the earlier three facts unchanged.
+  1. In `Bazaar.Tests/BazaarTests.DefaultName.cs`, add a fact to the `BazaarTests` partial class that uses its existing fixture. GET `/` on `web` and verify `<h1>Bazaar</h1>`.
+  2. In `Bazaar.Tests/StoreNameTests.cs`, start a separate AppHost with `BazaarFixture.StartAsync`. Pass `Harbor Market` as `Parameters:store-name`, not as an environment override on `web`. GET `/` on `web`, verify `<h1>Harbor Market</h1>`, and dispose this AppHost in the test.
 
-  Run `aspire run` to see the normal storefront name. Stop that run, then run `dotnet test Bazaar.Tests` to exercise the alternate name without editing `appsettings.json`.
+  Keep the earlier facts and run `aspire-academy check`.
 hints:
-  - "Pass the argument as one string, including the space in the value. The arguments go to the AppHost, not to `web`."
-  - "Use `await using` for the app started by this fact. Its settings don't belong on the shared fixture instance."
+  - "Would your override test pass if the custom name reached the browser title but not the visible heading?"
+  - "Pass `--Parameters:store-name=Harbor Market` as one string, including the space, to `BazaarFixture.StartAsync`."
+  - "Use `await using` for the AppHost with the override. The default-name fact can use the existing fixture."
 docs:
-  - title: Override configuration in tests
-    url: https://aspire.dev/testing/advanced-testing-scenarios/
   - title: Pass arguments to your AppHost
     url: https://aspire.dev/testing/manage-app-host/#pass-arguments-to-your-apphost
 checks:
   - id: store-parameter-test
-    name: All four Bazaar integration tests pass
+    name: The parameter override test catches a name missing from the heading
     type: tests
     path: Bazaar.Tests
-    minTests: 4
-    hint: Check the parameter key and assert the custom heading rather than the default title.
+    minTests: 5
+    mutants: [store-name-only-reaches-title]
+    hint: Check the argument at the AppHost boundary and the visible heading at the storefront boundary.
+wrongFails:
+  overrides-web-directly: [store-parameter-test]
+  title-only: [store-parameter-test]

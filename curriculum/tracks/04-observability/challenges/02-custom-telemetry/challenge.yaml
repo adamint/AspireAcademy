@@ -6,29 +6,59 @@ summary: Add an order span and a counter to see what happens inside the API.
 lesson: 02-custom-telemetry
 mode: run
 task: |
-  1. In the supplied `OrderTelemetry` helper, create an activity source and a meter named `Bazaar.Orders`. Have `StartPublish` start a span named `orders.publish`, and have `RecordAccepted` increment `orders_placed` by one.
-  2. Call the helper from `OrderEndpoints`. Start the span before publishing to RabbitMQ and record the accepted order only after the publish succeeds.
-  3. In `Bazaar.ServiceDefaults`, subscribe to `Bazaar.Orders` for both tracing and metrics.
-  4. Run `aspire run`, place an order, and look for the span in Traces and the counter in Metrics.
+  Instrument `POST /orders`. Add a child span named `orders.publish` around the RabbitMQ publish and increment the `orders_placed` counter by one only after that publish succeeds.
+  Use `Bazaar.Orders` for the activity source and meter. Subscribe to both in ServiceDefaults. Keep the counter untagged.
+  Compare an accepted order with a rejected one in the dashboard. Keep request validation and order processing unchanged.
 hints:
-  - Keep one ActivitySource, Meter and Counter for the lifetime of the process, not one per request.
-  - Record one accepted order after `BasicPublishAsync` completes, regardless of quantity.
-  - Register the source using `AddSource` and the meter using `AddMeter`. Match the name exactly in both places.
+  - Find the line after which the API knows RabbitMQ accepted the message. Use that boundary, not request entry or the response status by itself.
+  - Wrap the awaited `BasicPublishAsync` in the span scope. Increment by one after it returns successfully, regardless of quantity.
+  - Use `AddSource("Bazaar.Orders")` in tracing and `AddMeter("Bazaar.Orders")` in metrics. They take the source and meter names, not the instrument names.
 docs:
   - title: C# Service Defaults
     url: https://aspire.dev/fundamentals/service-defaults/
   - title: OpenTelemetry and distributed tracing
     url: https://aspire.dev/fundamentals/telemetry/
 checks:
-  - id: api-resource
-    name: The API remains an Aspire project resource
-    type: resource
+  - id: accepted-order
+    name: A valid order is accepted
+    type: http
     resource: api
-    kind: project
-    hint: Keep the API project in the AppHost.
+    method: POST
+    path: /orders
+    body: '{"productId":5,"quantity":3}'
+    status: 202
+    hint: Keep the existing order handler and await the confirmed publish.
+  - id: invalid-quantity
+    name: A zero quantity is rejected
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":5,"quantity":0}'
+    status: 400
+    hint: Validate the quantity before building or publishing an order.
+  - id: missing-product
+    name: An unknown product is rejected
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":9999,"quantity":1}'
+    status: 404
+    hint: Keep the product lookup before publishing.
   - id: orders-telemetry-export
-    name: OpenTelemetry collects the custom order span and counter
-    type: tests
-    path: Bazaar.Telemetry.Tests/Bazaar.Telemetry.Tests.csproj
-    minTests: 2
-    hint: Run the supplied tests and check that ServiceDefaults subscribes to both the activity source and the meter.
+    name: Only the accepted request exports a child span and one untagged measurement
+    type: http
+    resource: api
+    path: /development/telemetry/orders
+    json:
+      /accepted: "1"
+      /taggedPoints: "0"
+      /publishSpans: "1"
+      /acceptedRequestParents: "1"
+    hint: Inspect what the real order handler emits, when it emits it, and which names ServiceDefaults subscribes to.
+wrongFails:
+  counts-at-entry: [orders-telemetry-export]
+  detached-helper: [orders-telemetry-export]
+  meter-not-subscribed: [orders-telemetry-export]
+  trace-id-tag: [orders-telemetry-export]

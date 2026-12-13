@@ -1,23 +1,19 @@
 id: deploy-fix-broken
-title: Fix a worker that loses its connection when published
+title: Diagnose a worker that exits in Compose
 order: 3
 xp: 150
-summary: Diagnose the worker's missing RabbitMQ connection in the Compose output and repair the AppHost model.
+summary: Compare the generated services to find why orders stop processing after publication.
 lesson: 03-fix-broken
 mode: publish
 task: |
-  Bazaar accepts orders locally, but the generated Compose config doesn't give `worker` a RabbitMQ connection.
+  Incident report: Locally, the API returned `202` for an order and the worker logged `Processed order` with the same ID. In Compose, the API still accepts orders but the worker exits before subscribing, even when the broker is already up.
 
-  1. Start in a fresh folder with `aspire-academy start deploy-fix-broken --dir bazaar-deploy-repair`. Switching challenges in place won't replace the AppHost with the broken starter.
-  2. In that workspace, run `aspire publish -o ./compose-before`. Compare `ConnectionStrings__messaging` under `api` and under `worker`.
-  3. Fix `Bazaar.AppHost/AppHost.cs` so both projects get their connection from the same `messaging` resource in the publish model. Keep the worker's existing startup wait. Don't hardcode a broker URL or change either service.
-  4. Run `aspire publish -o ./compose-after` and compare the two files again.
-
-  With `aspire run`, the API should still accept an order and the worker should still log its ID. You don't need to start the published stack.
+  Publish to `aspire-output/before` and compare the `api` and `worker` service entries before editing. Find the missing startup input and trace it back to `Bazaar.AppHost`. Fix the release without changing either service, hardcoding an address, changing the existing waits or publishing a new port.
+  Publish to `aspire-output/after`. Identify the relevant line in the diff and explain why it doesn't guarantee broker readiness.
 hints:
-  - "Check which AppHost declarations `aspire run` executes that `aspire publish` doesn't."
-  - "Waiting for RabbitMQ and receiving its connection string are two different things."
-  - "Compare the worker's setup with the reference on the API. Only one of them depends on the execution mode."
+  - "Put the two service environments side by side. Which input is shared in local development but present only on api in the artifact?"
+  - "Bazaar.Worker/Program.cs names the clients it needs. Compare ConnectionStrings__messaging on worker and api, then follow their AppHost wiring."
+  - "Follow WithDeploymentBroker to worker-deployment.json. This release owns the broker in the AppHost; it isn't supplied externally."
 docs:
   - title: Aspire deployment overview
     url: https://aspire.dev/deployment/overview/
@@ -25,28 +21,44 @@ docs:
     url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
 checks:
   - id: worker-references-broker
-    name: The worker references messaging in the publish model
+    name: The worker's startup inputs come from the app model
     type: reference
     from: worker
     to: messaging
-    hint: Reference messaging from the worker without limiting the reference to run mode.
+    hint: The worker needs a broker resource reference in publish mode, not just in a local run.
   - id: worker-gets-broker-connection
-    name: The worker gets the broker connection from the publish model
+    name: The worker receives its release startup configuration
     type: env
     resource: worker
     variable: ConnectionStrings__messaging
     value: "{messaging.connectionString}"
-    hint: Pass the RabbitMQ resource reference to the worker rather than setting a host or URL by hand.
+    hint: Compare the worker's connection source with the API's; a literal URL doesn't follow the messaging resource.
   - id: worker-waits-for-broker
-    name: The worker still waits for messaging
+    name: The worker keeps its existing startup dependency
     type: waitsFor
     from: worker
     to: messaging
-    hint: Keep the worker's WaitFor call as well as the reference to messaging.
+    hint: Keep the worker's existing startup dependency as well as restoring its input.
   - id: api-keeps-broker-connection
-    name: The API still gets its connection to the same broker
+    name: The API keeps its existing startup configuration
     type: env
     resource: api
     variable: ConnectionStrings__messaging
     value: "{messaging.connectionString}"
-    hint: Keep the existing reference from api to messaging.
+    hint: Compare the API's broker configuration with the before file; fixing the worker shouldn't change it.
+  - id: worker-keeps-catalog-connection
+    name: The worker keeps its database configuration
+    type: env
+    resource: worker
+    variable: ConnectionStrings__catalogdb
+    value: "{catalogdb.connectionString}"
+    hint: The worker still needs catalogdb to record processed orders.
+  - id: broker-has-no-external-endpoint
+    name: The broker does not acquire a host-facing endpoint
+    type: endpoint
+    resource: messaging
+    external: true
+    present: false
+    hint: Service-to-service traffic belongs on the Compose network; check for an added public broker endpoint.
+wrongFails:
+  local-broker-address: [worker-gets-broker-connection]

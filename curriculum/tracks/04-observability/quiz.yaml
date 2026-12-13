@@ -2,35 +2,35 @@ id: observability-quiz
 title: Observability check-in
 xp: 50
 questions:
-  - prompt: The storefront shows an error, but `web` and `api` are both healthy in the dashboard. Where do you look first?
+  - prompt: Health is green, but p95 latency has doubled for one route. Would making the readiness probe call that route fix the incident?
     options:
-      - The API's connection string
-      - Restart both resources
-      - The trace for the failing request, following the outgoing call from `web` into `api`
-      - The console logs of PostgreSQL
+      - Yes, marking the process unready makes the route faster
+      - Yes, a slow route means the process can't serve traffic
+      - No, inspect representative slow traces to see where the time went
+      - Yes, if the probe timeout is set to the new p95
     answer: 2
-    explanation: Health checks don't exercise the failing path. The trace shows which call failed and what `api` returned.
-  - prompt: Why do `web` and `api` spans for one page load share a trace ID?
+    explanation: Readiness and latency are different signals. A probe change doesn't explain or repair the slowdown.
+  - prompt: For one controlled request, the web client and API server spans both reach the collector, but their trace IDs differ. What do you check first?
     options:
-      - The dashboard groups spans by timestamp
-      - Both services write to the same log file
-      - The AppHost reference assigns it
-      - The HTTP client propagates trace context and the API continues it, using the instrumentation from ServiceDefaults
+      - Whether the dashboard is set to the same time zone for both services
+      - Whether the web app waits for the API at startup
+      - Whether the API source has been subscribed to a second time
+      - Whether the client sends trace context and the API receives and continues it
     answer: 3
-    explanation: Context propagation comes from the OpenTelemetry setup in ServiceDefaults, not from the reference.
-  - prompt: You add a `Bazaar.Orders` ActivitySource but its spans never show up. What's the most likely fix?
+    explanation: Both spans made it to the collector. Check the propagation boundary, including whether an intermediary strips the trace header.
+  - prompt: "`orders_placed` keeps rising while worker throughput falls and the queue backs up. Is the counter necessarily wrong?"
     options:
-      - Call `AddSource("Bazaar.Orders")` in the tracing setup in ServiceDefaults
-      - Rename the span to match the source
-      - Add a `WaitFor` on the dashboard
-      - Create the ActivitySource on each request
+      - No, the API can publish orders faster than the worker processes them
+      - Yes, the counter should rise only when the worker acknowledges a message
+      - Yes, a growing queue means the broker didn't accept the orders
+      - No, a rising count guarantees the worker will eventually process every order
     answer: 0
-    explanation: Tracing only collects sources it's subscribed to. `AddSource` takes the source name, not the span name.
-  - prompt: Why not tag the `orders_placed` counter with each order ID?
+    explanation: The counter measures confirmed publishes, not worker processing or acknowledgments.
+  - prompt: You want to trace one customer's order and also compare total order attempts by outcome. Which telemetry should carry each value?
     options:
-      - It would double count orders
-      - Counters can't have tags
-      - The dashboard hides tagged metrics
-      - Every distinct ID creates a new time series, which makes the metric expensive and hard to use
+      - Put the order ID and outcome on a metric
+      - Put the outcome in a free-text log and infer totals from metric series
+      - Put the order ID on the metric and the outcome on the span
+      - Put the order ID on a span or structured log and use a bounded outcome attribute on the metric
     answer: 3
-    explanation: High-cardinality tags blow up the number of series. Put the ID on a log or a span if you need it.
+    explanation: A trace or log can identify an individual order when data handling allows it. A metric works better with a bounded set of outcomes.

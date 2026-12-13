@@ -6,17 +6,21 @@ summary: Pin the API's local HTTP port, add a named endpoint, and expose the web
 lesson: 01-endpoints
 mode: run
 task: |
-  1. In AppHost.cs, set the existing `api` endpoint named `http` to port `5310`. Change the proxy port, not the target port.
-  2. Add a separate HTTP endpoint named `diagnostics` to `api`. Keep both API endpoints internal.
-  3. In Bazaar.Web's active launch profile, add `https://localhost:7200` alongside the existing HTTP URL. Keep the web app's external endpoint setting in the AppHost.
-  4. Run `aspire run`. In the dashboard, check the API URLs and open the HTTPS URL on `web`.
+  1. Set the existing `api` endpoint named `http` to proxy port `5310`. Leave the listening target alone.
+  2. Add an HTTP endpoint named `diagnostics` to `api`. It must serve the same routes but not be advertised to `web` by `WithReference(api)`. Don't mark any API endpoint external.
+  3. Add `https://localhost:7200` alongside the existing HTTP URL in the active `Bazaar.Web` launch profile. Keep the external endpoints setting on `web`.
 hints:
-  - The HTTP endpoint already exists because the API launch profile declares it. Modify it instead of adding another endpoint named `http`.
-  - Use `WithEndpoint` to change an existing annotation and `WithHttpEndpoint` to create a named endpoint.
+  - The API launch profile already declares an HTTP endpoint. Which port is a caller using, and which port is the process listening on?
+  - Use `WithEndpoint` to modify the existing `http` annotation. After creating `diagnostics`, set `ExcludeReferenceEndpoint` on just that binding.
   - A launch profile accepts multiple URLs separated by semicolons. `WithExternalHttpEndpoints()` marks the HTTP and HTTPS endpoints already on `web`.
 docs:
   - title: Inner-loop networking
     url: https://aspire.dev/fundamentals/networking-overview/
+wrongFails:
+  web-not-external: [web-external-https]
+  extra-public-api-port: [api-not-external]
+  diagnostics-in-discovery: [diagnostics-is-not-advertised]
+  unproxied-http: [api-does-not-listen-on-proxy-port]
 checks:
   - id: api-fixed-http-port
     name: The API has an internal HTTP endpoint on port 5310
@@ -27,6 +31,14 @@ checks:
     port: 5310
     external: false
     hint: Set the port on the existing `http` endpoint on `api`.
+  - id: api-does-not-listen-on-proxy-port
+    name: Port 5310 isn't the listening target
+    type: endpoint
+    resource: api
+    endpoint: http
+    targetPort: 5310
+    present: false
+    hint: Keep the proxy in front of `api` and leave the listening target alone.
   - id: api-named-diagnostics
     name: The API has a named internal diagnostics endpoint
     type: endpoint
@@ -43,3 +55,34 @@ checks:
     scheme: https
     external: true
     hint: Add HTTPS to the active web launch profile and keep `WithExternalHttpEndpoints()` on `web`.
+  - id: api-not-external
+    name: No API endpoint is marked external
+    type: endpoint
+    resource: api
+    external: true
+    present: false
+    hint: Inspect every binding on `api`, not just `http` and `diagnostics`.
+  - id: web-discovers-primary-http
+    name: The web app still discovers the primary API binding
+    type: env
+    resource: web
+    variable: services__api__http__0
+    contains: "{api.bindings.http."
+    hint: Keep the web app's API reference and don't exclude the primary binding.
+  - id: diagnostics-is-not-advertised
+    name: The web app doesn't discover the named diagnostics binding
+    type: env
+    resource: web
+    variable: services__api__diagnostics__0
+    present: false
+    hint: Inspect which API bindings the default reference advertises to `web`.
+  - id: diagnostics-serves-api
+    name: The diagnostics binding serves the same catalog API
+    type: http
+    resource: api
+    endpoint: diagnostics
+    path: /products/5
+    json:
+      /id: "5"
+      /name: Cast iron skillet
+    hint: Check that `diagnostics` is a binding on `api`, not a separate server.

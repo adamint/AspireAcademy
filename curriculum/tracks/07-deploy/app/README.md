@@ -1,9 +1,3 @@
 # Bazaar
 
-Bazaar after the first two tracks: an Aspire app with an API backed by Postgres, a Redis output cache, a RabbitMQ queue with an order worker, and a web front end.
-
-```bash
-aspire run
-```
-
-Run `aspire-academy task` to see what this track asks you to do next.
+Bazaar has a storefront, a catalog API and an order worker. Run `aspire-academy task` to see what to change before publishing. You don't need to start the published stack for these challenges.

@@ -1,11 +1,5 @@
 # Bazaar
 
-Bazaar after the first two tracks: an Aspire app with an API backed by Postgres, a Redis output cache, a RabbitMQ queue with an order worker, and a web front end.
+`Bazaar.Tests` checks the storefront and API against Bazaar's Integrations snapshot.
 
-```bash
-aspire run
-```
-
-Run `aspire-academy task` to see what this track asks you to do next.
-
-`Bazaar.Tests` is the test project for this track. Once you've written your first test, start Docker and run `dotnet test Bazaar.Tests` from this folder. The tests start their own copy of Bazaar, so stop any manual Bazaar run first.
+Run `aspire-academy task` for the current challenge. With Docker running, use `aspire-academy check` to grade your tests or `dotnet test Bazaar.Tests` to troubleshoot the suite against the unchanged app. The tests start and dispose their own AppHost.

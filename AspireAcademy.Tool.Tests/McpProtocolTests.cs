@@ -34,20 +34,24 @@ public sealed class McpProtocolTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await client.DisposeAsync();
 
-    // The tool's own build output (bin/<config>/<tfm>), not the copy in this test's bin, whose deps.json is the test's.
+    // The tool's own build output, not the copy in this test's bin, whose deps.json is the test's.
+    // Default layout: AspireAcademy.Tool/bin/<config>/<tfm>. With --artifacts-path: <artifacts>/bin/AspireAcademy.Tool/<config>.
     static string ToolPath
     {
         get
         {
             var testBin = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
-            var tfm = testBin.Name;
-            var config = testBin.Parent!.Name;
+            var artifacts = Path.Combine(testBin.Parent!.Parent!.FullName, "AspireAcademy.Tool", testBin.Name, "aspire-academy.dll");
+            if (File.Exists(artifacts))
+            {
+                return artifacts;
+            }
             var repo = testBin;
             while (!File.Exists(Path.Combine(repo.FullName, "AspireAcademy.Tool", "AspireAcademy.Tool.csproj")))
             {
                 repo = repo.Parent ?? throw new InvalidOperationException("Repo root not found.");
             }
-            return Path.Combine(repo.FullName, "AspireAcademy.Tool", "bin", config, tfm, "aspire-academy.dll");
+            return Path.Combine(repo.FullName, "AspireAcademy.Tool", "bin", testBin.Parent!.Name, testBin.Name, "aspire-academy.dll");
         }
     }
 

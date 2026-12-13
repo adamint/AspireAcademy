@@ -6,23 +6,50 @@ summary: Follow a failed request from the storefront to the catalog API and fix 
 lesson: 01-find-the-bug
 mode: run
 task: |
-  1. Run `aspire run` and open the `web` URL. The storefront says the catalog is unavailable even though the services start successfully.
-  2. In Traces, follow the storefront request to `api`. Use the correlated structured log to confirm the request path and status.
-  3. Fix the catalog request in `Bazaar.Web` without changing the API contract or hiding the error. Restart and reload the storefront; the seeded products should be back.
+  Open the storefront (`GET /` on `web`). It returns 502 even though the resources are healthy.
+  Find the first failing child span and use it to identify which request is wrong. Fix the caller without changing the API contract.
+  The storefront must render current catalog data and still return 502 if the catalog is unavailable.
 hints:
-  - The outer web request and the outgoing HTTP request do not have to fail with the same status.
-  - The structured warning includes the path `web` asked for and the status `api` returned.
-  - Compare the outgoing request path with the product-list route in `Bazaar.Api/Program.cs`.
+  - Expand the failed request in Traces. Which span first reports a failure, and what did its peer return?
+  - Open the structured logs for that trace. Compare the requested path with the routes exposed by the receiving service.
+  - In `Bazaar.Web/Program.cs`, send the catalog request to the API's existing `/products` route. Keep the 502 branch.
 docs:
   - title: Explore the Aspire dashboard
     url: https://aspire.dev/dashboard/explore/
   - title: OpenTelemetry and distributed tracing
     url: https://aspire.dev/fundamentals/telemetry/
 checks:
-  - id: storefront-shows-catalog
-    name: The storefront responds successfully and shows the seeded catalog
+  - id: set-catalog-price
+    name: The grader can change a catalog row
+    type: http
+    resource: api
+    method: PUT
+    path: /development/catalog/5/price
+    body: '{"price":63.75}'
+    status: 204
+    hint: Keep the supplied AcademyFixtures hook and the existing product store.
+  - id: storefront-shows-live-catalog
+    name: The storefront shows the updated product from the API
     type: http
     resource: web
     path: /
-    contains: Walnut desk organizer
-    hint: Load the storefront and check that it displays real product data, not an empty list or a fallback page.
+    contains: 'Cast iron skillet: $63.75'
+    hint: Check the storefront request and render the products it receives, including their current prices.
+  - id: make-catalog-unavailable
+    name: The grader can make the catalog return 503
+    type: http
+    resource: api
+    method: POST
+    path: /development/catalog/unavailable
+    status: 204
+    hint: Leave the supplied AcademyFixtures routes in place.
+  - id: storefront-surfaces-failure
+    name: The storefront returns 502 when the API is unavailable
+    type: http
+    resource: web
+    path: /
+    status: 502
+    hint: Keep the failure branch. An empty or stale catalog must not look like a successful response.
+wrongFails:
+  empty-store: [storefront-shows-live-catalog, storefront-surfaces-failure]
+  stale-success-page: [storefront-surfaces-failure]

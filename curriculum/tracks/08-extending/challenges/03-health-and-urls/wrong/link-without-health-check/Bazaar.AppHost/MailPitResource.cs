@@ -1,5 +1,6 @@
 using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
 sealed class MailPitResource(string name) : ContainerResource(name), IResourceWithConnectionString
@@ -29,7 +30,12 @@ static class MailPitExtensions
                 commandOptions: new HttpCommandOptions
                 {
                     Method = HttpMethod.Delete,
-                    ConfirmationMessage = "Delete all messages in this local preview inbox?"
+                    ConfirmationMessage = "Delete all messages in this local preview inbox?",
+                    UpdateState = context =>
+                        context.ResourceSnapshot.State?.Text == KnownResourceStates.Running &&
+                        context.ResourceSnapshot.HealthStatus == HealthStatus.Healthy
+                        ? ResourceCommandState.Enabled
+                        : ResourceCommandState.Disabled
                 })
             .OnResourceEndpointsAllocated(static (resource, evt, _) =>
             {

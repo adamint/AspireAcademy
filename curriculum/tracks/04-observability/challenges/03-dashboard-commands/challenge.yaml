@@ -2,27 +2,29 @@ id: observability-dashboard-commands
 title: Clear the catalog cache from the dashboard
 order: 3
 xp: 150
-summary: Give the catalog API a local cache command and a dashboard link to inspect the live response.
+summary: Evict the stale catalog response without clearing other Redis data.
 lesson: 03-dashboard-commands
 mode: run
 task: |
-  1. Tag the API's `/products` output cache policy with `catalog`. In Development, map `POST /admin/catalog/clear-cache` to evict that tag and return `204 No Content`. Do not delete products from PostgreSQL.
-  2. In AppHost run mode, add a `clear-catalog-cache` resource command to `api`. Have it POST to the admin path using the allocated `http` endpoint. Report success only if the API accepts the request.
-  3. Label an `api` dashboard URL `Catalog JSON` and point it to `/products` on the same endpoint.
-  4. Run `aspire run`. Open Catalog JSON from `api`, run Clear catalog cache on `api`, then open Catalog JSON again to confirm the catalog is intact.
+  Make stale catalog prices refresh on demand. Add a Development-only `POST /admin/catalog/clear-cache` that evicts the `/products` response tagged `catalog` and returns 204. Leave PostgreSQL rows and unrelated Redis keys alone.
+  In AppHost run mode, attach a `clear-catalog-cache` command to `api`. Have it POST to that path on the `http` endpoint and report failure if the API rejects it.
+  Change a price while the list is cached, run the command, then check the list again.
 hints:
-  - Use `CacheOutput` with `policy.Tag("catalog")` on the route and `IOutputCacheStore.EvictByTagAsync` in the admin handler.
-  - Register the action with `WithCommand`. Read the `http` endpoint URL in the callback, after Aspire has allocated the port.
-  - Set `DisplayText` and a relative `Url` with `WithUrlForEndpoint` without replacing the endpoint's assigned host or port.
+  - A stale list does not mean the database needs fixing. Check which output cache tag `/products` already uses.
+  - Evict that tag through `IOutputCacheStore.EvictByTagAsync`. Don't clear the Redis database.
+  - Use `WithHttpCommand` on `api` inside `builder.ExecutionContext.IsRunMode`. Specify the `http` endpoint and the `clear-catalog-cache` command name. POST is the default.
 docs:
-  - title: Custom resource commands
-    url: https://aspire.dev/fundamentals/custom-resource-commands/
-  - title: Define custom resource URLs
-    url: https://aspire.dev/fundamentals/custom-resource-urls/
+  - title: HTTP commands
+    url: https://aspire.dev/fundamentals/http-commands/
 checks:
-  - id: clear-catalog-cache-command
-    name: The API has a clear-catalog-cache resource command
-    type: command
-    resource: api
-    value: clear-catalog-cache
-    hint: Attach the command to the API resource, not the storefront or Redis resource.
+  - id: catalog-command-effect
+    name: The local API command refreshes the list without deleting unrelated data
+    type: tests
+    path: Bazaar.CommandChecks/Bazaar.CommandChecks.csproj
+    minTests: 2
+    hint: Check which resource owns the command, where it sends the POST, and whether that handler evicts only the catalog tag.
+wrongFails:
+  command-is-noop: [catalog-command-effect]
+  command-on-web: [catalog-command-effect]
+  clears-whole-cache-db: [catalog-command-effect]
+  unprotected-admin-route: [catalog-command-effect]

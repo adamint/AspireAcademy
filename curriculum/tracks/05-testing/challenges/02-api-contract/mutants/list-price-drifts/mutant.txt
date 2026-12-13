@@ -1,0 +1,1 @@
+GET /products returns the right product ID and name with the decimal point shifted in its price.

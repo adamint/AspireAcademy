@@ -4,40 +4,19 @@ order: 2
 challenge: observability-custom-telemetry
 ---
 
-The HTTP trace for `POST /orders` tells you how long the request took. It doesn't name the part where Bazaar publishes to RabbitMQ. And if you want to know how many orders the API accepted in the last minute, it's much easier to look at a counter than to count requests by hand.
+Put a span around the RabbitMQ publish in `POST /orders`. Its duration should cover the awaited publish, not the product lookup or queue setup. Dispose the activity to end the span. `StartActivity` can return `null`; the order should still go through.
 
-Run `aspire-academy start observability-custom-telemetry` to get the supplied helper and tests. You can run it in the workspace where you fixed the catalog; it adds the new files without overwriting that fix.
+Count one order only after the confirmed publish succeeds. Three skillets are one order. The counter doesn't tell you whether the worker has processed it. Keep IDs off the counter: an unbounded set of attribute values can hit SDK limits even if the dashboard doesn't show a series for every ID.
 
-## Record at the boundary
+Keep the `ActivitySource`, `Meter`, and `Counter<long>` in the supplied `OrderTelemetry.cs` for the lifetime of the process. Subscribe to the source and meter in [ServiceDefaults](https://aspire.dev/fundamentals/service-defaults/). Emitting telemetry, collecting it in the SDK, and exporting it to the dashboard are separate steps. The existing HTTP instrumentation supplies the parent request span.
 
-Put an `ActivitySource` and a `Meter` in `Bazaar.Api/OrderTelemetry.cs`. Give both the name `Bazaar.Orders`. Keep them and the counter for the lifetime of the process. Creating them on each request makes it harder for the telemetry provider to track their instruments.
-
-Here's the pattern for timing part of a request:
-
-```csharp
-using var activity = source.StartActivity("shipping.quote");
-await RequestQuoteAsync(cancellationToken);
-```
-
-For Bazaar, use `orders.publish` and wrap the work that sends the message. Disposing the activity ends the span. `StartActivity` can return `null` when nobody is listening; that's fine, and the order should still go through.
-
-Use a `Counter<long>` named `orders_placed` and add one only after `BasicPublishAsync` completes. A request for three skillets is still one accepted order. The metric doesn't say the worker processed the message; it says the API published it successfully. Don't tag the metric with order IDs. Each distinct ID would create a new time series, and the ID belongs in an individual log or trace if you need it there.
-
-## Subscribe to what you emit
-
-In `Bazaar.ServiceDefaults/Extensions.cs`, use `AddSource` in tracing and `AddMeter` in metrics. These take the source and meter names, not the span or counter name. Keep the existing HTTP instrumentation. It gives `orders.publish` a parent span so you can see where the publish fits into the request.
-
-[C# Service Defaults](https://aspire.dev/fundamentals/service-defaults/) shows where those providers are configured.
-
-## Try it
-
-Run `aspire run`, copy the API URL from the dashboard, and send an order:
+Set `API_URL` to the `api` URL and send two requests:
 
 ```bash
 curl -i "$API_URL/orders" -H 'Content-Type: application/json' \
   -d '{"productId":5,"quantity":3}'
+curl -i "$API_URL/orders" -H 'Content-Type: application/json' \
+  -d '{"productId":5,"quantity":0}'
 ```
 
-Look for `202`, then open the API trace and find `orders.publish`. In **Metrics**, select `api` and find `orders_placed` under `Bazaar.Orders`. Give the exporter a few seconds to send the next batch. Try an invalid quantity too. You should get `400`, with no publish span for that request.
-
-Run `aspire-academy check`. The supplied tests use ServiceDefaults and collect telemetry in the test process. They don't need RabbitMQ or a running dashboard.
+Compare the 202 and 400 traces. Which one has `orders.publish`? In **Metrics**, select `api` and look up `orders_placed` under `Bazaar.Orders`. Wait for the next export if it hasn't appeared yet. Did the total increase by one or by three?

@@ -6,9 +6,7 @@ var storeName = builder.AddParameter("store-name");
 var postgres = builder.AddPostgres("postgres");
 if (builder.Configuration.GetValue("Bazaar:PersistCatalog", true))
 {
-    postgres.WithDataVolume()
-        .WithLifetime(ContainerLifetime.Persistent)
-        .WithPgWeb();
+    postgres.WithDataVolume();
 }
 
 var catalogdb = postgres.AddDatabase("catalogdb");
@@ -32,6 +30,8 @@ builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
     .WithEnvironment("Store__Name", storeName);
 
 builder.AddDotnetProject("worker", "../Bazaar.Worker/Bazaar.Worker.csproj")
+    .WithReference(catalogdb)
+    .WaitFor(catalogdb)
     .WithReference(messaging)
     .WaitFor(messaging);
 

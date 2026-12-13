@@ -1,4 +1,5 @@
 using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Xunit;
 
@@ -18,15 +19,25 @@ public sealed class BazaarFixture : IAsyncLifetime
 
     public static async Task<DistributedApplication> StartAsync(params string[] args)
     {
-        using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var builder = await DistributedApplicationTestingBuilder
             .CreateAsync<Program>(
-                ["--Bazaar:PersistCatalog=false", .. args], startup.Token);
+                [.. args, "--Bazaar:PersistCatalog=false"], startup.Token);
         DistributedApplication? app = null;
         try
         {
+            var postgres = builder.Resources.Single(resource => resource.Name == "postgres");
+            if (postgres.Annotations.OfType<ContainerMountAnnotation>()
+                    .Any(mount => mount.Type == ContainerMountType.Volume && !string.IsNullOrEmpty(mount.Source))
+                || postgres.Annotations.OfType<ContainerLifetimeAnnotation>()
+                    .Any(lifetime => lifetime.Lifetime == ContainerLifetime.Persistent))
+            {
+                throw new InvalidOperationException("Test PostgreSQL must be session-scoped and have no named data volume.");
+            }
+
             app = await builder.BuildAsync(startup.Token);
             await app.StartAsync(startup.Token);
+            await app.ResourceNotifications.WaitForResourceHealthyAsync("web", startup.Token);
             return app;
         }
         catch

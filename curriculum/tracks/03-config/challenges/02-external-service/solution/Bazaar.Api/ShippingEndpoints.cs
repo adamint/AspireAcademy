@@ -7,15 +7,21 @@ internal static class ShippingEndpoints
             try
             {
                 var quote = await client.GetFromJsonAsync<ShippingQuote>("quote.json", ct);
-                return quote is null
-                    ? Results.Problem("The shipping partner returned an empty quote.", statusCode: 502)
-                    : Results.Ok(quote);
+                return quote is { Amount: >= 0, Currency: { Length: 3 } currency } && currency.All(char.IsAsciiLetterUpper)
+                    ? Results.Ok(quote)
+                    : Unavailable();
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
             {
-                return Results.Problem("Couldn't get a quote from the shipping partner.", statusCode: 502);
+                return Unavailable();
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return Unavailable();
             }
         });
 
-    private sealed record ShippingQuote(decimal Amount, string Currency);
+    private static IResult Unavailable() => Results.Problem(statusCode: 502, title: "Shipping quote unavailable.");
+
+    private sealed record ShippingQuote(decimal? Amount, string? Currency);
 }

@@ -2,35 +2,31 @@ id: deploy-quiz
 title: Deploy check-in
 xp: 50
 questions:
-  - prompt: What's the difference between `aspire publish` and `aspire deploy` for a Docker Compose target?
+  - prompt: A CI job can produce a Compose diff, but it can't change the running environment. What should it do?
     options:
-      - Publish writes artifacts like `docker-compose.yaml` and a `.env` template. Deploy also builds images and starts the stack
-      - Publish only works for Azure
-      - There isn't one
-      - Deploy needs a publish first
+      - Publish artifacts for review and leave deployment to a separately authorized job
+      - Deploy to a fresh output directory so no running containers change
+      - Run locally and copy the dashboard's resource URLs
     answer: 0
-    explanation: Publish stops at artifacts. Deploy resolves configuration, builds images and runs the stack, and doesn't need a previous publish.
-  - prompt: Why shouldn't you put a parameter declaration inside `if (builder.ExecutionContext.IsRunMode)`?
+    explanation: A fresh output directory only changes where the files go. Deploy would still start the stack.
+  - prompt: A password works from local user secrets. The release artifact has a placeholder and the deployment hasn't supplied a value. Did publish fail?
     options:
-      - The publisher never sees the parameter, so the published artifacts won't ask for it
-      - It makes the value public
-      - Parameters are ignored in run mode
-      - It won't compile
-    answer: 0
-    explanation: The declaration is how publish knows the input exists. Where the value comes from is a separate decision.
-  - prompt: The worker runs fine under `aspire run`, but in Compose it has no `ConnectionStrings__messaging`. It has `.WaitFor(rabbit)`. What's missing?
-    options:
-      - A longer wait
-      - A published RabbitMQ port
-      - A `.WithReference(rabbit)` that applies in publish mode too
-      - "`localhost` in the connection string"
-    answer: 2
-    explanation: A wait only orders startup. The reference supplies the connection, and it has to exist in the publish model, not only in a run-mode branch.
-  - prompt: You filled in the generated `.env` with real passwords. What should you do with it?
-    options:
-      - Move it into appsettings.json
-      - Keep it out of source control and supply values from the environment's secret store
-      - "Nothing, `secret: true` already encrypted it"
-      - Commit it so the next deploy has it
+      - Yes, publish should embed the value from local user secrets
+      - No, the artifact declares the input and the release environment still needs to supply it
+      - Yes, an unfilled template means the AppHost should remove the parameter
     answer: 1
-    explanation: "The `.env` file is plain text. `secret: true` marks values as sensitive but doesn't encrypt files you fill in."
+    explanation: The declaration, generated template and supplied value are separate. A successful publish doesn't prove the deployment has credentials.
+  - prompt: Both consumers have valid broker addresses in Compose, but the worker sometimes fails to connect on a cold start. What would you check next?
+    options:
+      - Whether publishing the broker's port on the host makes it start sooner
+      - Whether the broker reference can be moved into run mode
+      - Whether the worker retries until the broker is ready, or Compose has a real readiness condition
+    answer: 2
+    explanation: A valid address and Compose start order don't mean the broker is accepting connections yet.
+  - prompt: A preview `.env` with a real database password was committed. What now?
+    options:
+      - Delete the local copy and leave the credential unchanged
+      - Treat the password as exposed, rotate it, remove it from tracked content and supply release values separately
+      - Set `secret` on the parameter and keep the commit
+    answer: 1
+    explanation: Removing the file doesn't make the old password safe. A secret flag doesn't encrypt a committed value.
