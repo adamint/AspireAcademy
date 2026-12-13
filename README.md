@@ -25,7 +25,23 @@ aspire-academy hint                       # stuck? one hint at a time
 
 `check` doesn't look at your code as text. It builds your AppHost, loads it with `Aspire.Hosting.Testing` and checks the real app model: resources, references, endpoints, environment variables, parameters, volumes and commands. Some challenges also start the app and check that it's healthy and serving the right pages, check the publish model instead of the run model, or run your integration tests. The same AppHost always gets the same result.
 
-To use it with Copilot, Claude Code, Cursor or any other MCP client, add a stdio server that runs `aspire-academy mcp` from your workspace. For example, in `.vscode/mcp.json`:
+### Use your AI client as the tutor
+
+`aspire-academy mcp` is a stdio MCP server. It gives your AI client the current task and lesson, hints one at a time, the grader, your progress and the matching aspire.dev links, and it can start a challenge for you. The server never calls a model itself.
+
+The server finds your workspace from the folder your client starts it in, or else the last workspace you started, so one global config is enough.
+
+**GitHub Copilot CLI** (tested): add it to `~/.copilot/mcp-config.json`, or run `/mcp add` in a session.
+
+```json
+{
+  "mcpServers": {
+    "aspire-academy": { "type": "local", "command": "aspire-academy", "args": ["mcp"], "tools": ["*"] }
+  }
+}
+```
+
+**VS Code, Copilot agent mode** (tested): `.vscode/mcp.json` in your workspace, or `MCP: Open User Configuration` for every workspace.
 
 ```json
 {
@@ -35,7 +51,23 @@ To use it with Copilot, Claude Code, Cursor or any other MCP client, add a stdio
 }
 ```
 
-Your AI client gets tools for the current task and lesson, hints, running the grader, your progress and the relevant aspire.dev links.
+**Claude Code** (not tested yet):
+
+```bash
+claude mcp add aspire-academy -- aspire-academy mcp
+```
+
+**Cursor** (not tested yet): `~/.cursor/mcp.json` or `.cursor/mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "aspire-academy": { "command": "aspire-academy", "args": ["mcp"] }
+  }
+}
+```
+
+Then ask something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar and give me a hint when I'm stuck". If your client says it can't find `aspire-academy`, use the full path, `~/.dotnet/tools/aspire-academy` (`%USERPROFILE%\.dotnet\tools\aspire-academy.exe` on Windows).
 
 Progress is saved on your machine. To earn XP and show up on the leaderboard, sign in with GitHub:
 

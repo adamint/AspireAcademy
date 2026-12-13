@@ -1,6 +1,10 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import { Code, Steps } from '@astrojs/starlight/components';
+import { Code, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+const copilotCli = JSON.stringify({ mcpServers: { 'aspire-academy': { type: 'local', command: 'aspire-academy', args: ['mcp'], tools: ['*'] } } }, null, 2);
+const vscode = JSON.stringify({ servers: { 'aspire-academy': { type: 'stdio', command: 'aspire-academy', args: ['mcp'] } } }, null, 2);
+const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspire-academy', args: ['mcp'] } } }, null, 2);
 ---
 
 <StarlightPage frontmatter={{ title: 'Get the tool', description: 'Install aspire-academy, start a challenge, and connect your AI client.' }}>
@@ -44,15 +48,29 @@ import { Code, Steps } from '@astrojs/starlight/components';
 
   <h2>Use your AI client as a tutor</h2>
   <p>
-    Add a stdio MCP server that runs <code>aspire-academy mcp</code> from your workspace. For example, in
-    <code>.vscode/mcp.json</code>:
+    <code>aspire-academy mcp</code> is a stdio MCP server. Your AI client gets the task and lesson, hints one at a time, the grader,
+    your progress and the aspire.dev links, and it can start a challenge for you. It finds your workspace from the folder it starts in,
+    or else the last one you started, so one global config is enough.
   </p>
-  <Code
-    lang="json"
-    code={JSON.stringify({ servers: { 'aspire-academy': { type: 'stdio', command: 'aspire-academy', args: ['mcp'] } } }, null, 2)}
-  />
+  <Tabs>
+    <TabItem label="Copilot CLI">
+      <p>Add it to <code>~/.copilot/mcp-config.json</code>, or run <code>/mcp add</code> in a session.</p>
+      <Code lang="json" code={copilotCli} />
+    </TabItem>
+    <TabItem label="VS Code">
+      <p><code>.vscode/mcp.json</code> in your workspace, or <code>MCP: Open User Configuration</code> for all of them. Use agent mode.</p>
+      <Code lang="json" code={vscode} />
+    </TabItem>
+    <TabItem label="Claude Code">
+      <Code lang="bash" code="claude mcp add aspire-academy -- aspire-academy mcp" />
+    </TabItem>
+    <TabItem label="Cursor">
+      <p><code>~/.cursor/mcp.json</code> or <code>.cursor/mcp.json</code>.</p>
+      <Code lang="json" code={cursor} />
+    </TabItem>
+  </Tabs>
   <p>
-    Your AI client gets the current task and lesson, hints, the grader, your progress and the matching aspire.dev links. Ask it to
-    nudge you rather than hand you the answer.
+    Then ask it something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar". Ask it to nudge you rather than
+    hand you the answer. If it can't find <code>aspire-academy</code>, use the full path, <code>~/.dotnet/tools/aspire-academy</code>.
   </p>
 </StarlightPage>

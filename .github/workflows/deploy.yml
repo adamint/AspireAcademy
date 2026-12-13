@@ -50,17 +50,17 @@ jobs:
             echo "::notice::$SHA isn't the head of main ($head) anymore, so skipping it."
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.current.outputs.deploy == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         if: steps.current.outputs.deploy == 'true'
         with:
           dotnet-version: '10.0.x'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.current.outputs.deploy == 'true'
         with:
           node-version: '24'
