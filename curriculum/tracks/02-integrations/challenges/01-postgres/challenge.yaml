@@ -6,16 +6,13 @@ summary: Replace the hardcoded catalog with products read from PostgreSQL.
 lesson: 01-postgres
 mode: run
 task: |
-  Put Bazaar's catalog in PostgreSQL. The starter includes `Bazaar.Api/ProductStore.cs` and the `Aspire.Npgsql` package, but the API still reads its hardcoded list.
+  Replace the hardcoded catalog with live reads from PostgreSQL. The starter supplies `ProductStore` and `Aspire.Npgsql`.
 
-  1. Add `Aspire.Hosting.PostgreSQL` (17.0.1) to `Bazaar.AppHost`. Add a PostgreSQL server named `postgres` and a database named `catalogdb`.
-  2. Give `api` a reference to `catalogdb` and make it wait for `catalogdb`.
-  3. In `Bazaar.Api`, register the `catalogdb` data source and `ProductStore`. After building the app and before running it, resolve the store and call `InitializeAsync()`.
-  4. Replace the hardcoded list and have both product routes use the store. Keep the 404 for an unknown product ID. `ProductStore.cs` already defines the `Product` record.
-
-  Run `aspire run` and open the store. Look for "Cast iron skillet", which only appears in the database seed.
+  1. Add `Aspire.Hosting.PostgreSQL` (17.0.1) to `Bazaar.AppHost`. Add server `postgres` with database `catalogdb`. Reference `catalogdb` from `api` and wait for it.
+  2. In `Bazaar.Api`, register the `catalogdb` data source and `ProductStore`. Initialize the store before serving requests.
+  3. Read from the store on each `GET /products` and `GET /products/{id}`. Keep the list in ID order and return 404 for an unknown numeric ID. Keep the `Product` record. Change `app.MapAcademyFixtures(products)` to `app.MapAcademyFixtures()` once you remove the hardcoded array; the supplied Development route now edits PostgreSQL.
 hints:
-  - "Call `AddDatabase` on the PostgreSQL server resource. Use the returned database resource for both the API reference and wait."
+  - "Which resource's connection string names the catalog database?"
   - "`builder.AddNpgsqlDataSource(\"catalogdb\")` registers the data source. `builder.Services.AddSingleton<ProductStore>()` lets you inject the store into each route."
   - "Use `GetRequiredService<ProductStore>()` on `app.Services` to initialize the store. Its `ListAsync` and `FindAsync` methods accept the request's `CancellationToken`."
 docs:
@@ -55,10 +52,41 @@ checks:
     variable: ConnectionStrings__catalogdb
     contains: "{catalogdb.connectionString}"
     hint: WithReference on the database injects the connection string under its resource name.
-  - id: api-serves-seeded-product
-    name: The catalog returns Cast iron skillet from the seed
+  - id: catalog-price-edit
+    name: The Development price edit updates product 5
+    type: http
+    resource: api
+    method: PUT
+    path: /development/catalog/5/price
+    body: '{"price":43.25}'
+    status: 204
+    hint: Check that ProductStore is initialized and the supplied Development route can resolve it.
+  - id: catalog-list-reads-price
+    name: The product list shows the edited price
     type: http
     resource: api
     path: /products
-    contains: Cast iron skillet
-    hint: Initialize ProductStore at startup and use ListAsync in the GET /products handler.
+    json:
+      "/4/id": "5"
+      "/4/price": "43.25"
+    hint: Check where the list handler gets its rows after the price edit.
+  - id: catalog-detail-reads-price
+    name: Product detail shows the edited price
+    type: http
+    resource: api
+    path: /products/5
+    json:
+      "/id": "5"
+      "/price": "43.25"
+    hint: Check whether the detail handler reads by ID on each request or reuses a startup snapshot.
+  - id: catalog-missing-id
+    name: An unknown numeric product ID returns 404
+    type: http
+    resource: api
+    path: /products/9001
+    status: 404
+    hint: Handle the missing row in the detail handler, not just a path that doesn't match the route.
+wrongFails:
+  hardcoded-catalog: [catalog-list-reads-price]
+  references-server: [api-references-catalog, api-gets-catalog-connection]
+  static-detail: [catalog-detail-reads-price]

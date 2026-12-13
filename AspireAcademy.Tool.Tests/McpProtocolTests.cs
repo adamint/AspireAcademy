@@ -111,7 +111,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
         CopyDirectory(Path.Combine(Repo.Curriculum, "tracks", "01-basics", "challenges", "01-add-apphost", "solution"), workspace);
         var updates = new List<ProgressNotificationValue>();
         var passing = await CallAsync("run_check", progress: new SyncProgress(updates.Add));
-        Assert.Contains("All 5 checks passed", passing);
+        Assert.Contains("checks passed. 'basics-add-apphost' is done", passing);
         Assert.Contains(updates, u => u.Message?.StartsWith("Building") == true);
 
         Assert.Contains("Challenges passed: 1/", await CallAsync("get_progress"));

@@ -1,5 +1,7 @@
 var builder = WebApplication.CreateBuilder(args);
 
+builder.AddAcademyFixtures();
+
 var app = builder.Build();
 
 Product[] products =
@@ -13,6 +15,8 @@ Product[] products =
 app.MapGet("/products", () => products);
 app.MapGet("/products/{id:int}", (int id) =>
     products.FirstOrDefault(p => p.Id == id) is { } product ? Results.Ok(product) : Results.NotFound());
+
+app.MapAcademyFixtures(products);
 
 app.Run();
 

@@ -2,20 +2,15 @@ id: integrations-keep-data
 title: Keep your catalog between runs
 order: 3
 xp: 100
-summary: Store PostgreSQL data in a volume and inspect the catalog with pgweb.
+summary: Keep catalog rows when PostgreSQL gets a new container; leave the cache disposable.
 lesson: 03-keep-your-data
 mode: run
 task: |
-  Give PostgreSQL a place to keep the data when its container is replaced.
-
-  1. Add a data volume to `postgres`. Put the volume on the server, not on `catalogdb`.
-  2. Add pgweb to `postgres` so you can inspect `catalogdb` in the browser.
-  3. Keep the PostgreSQL container running across AppHost restarts with the persistent container lifetime. This is separate from the data volume.
-
-  Run `aspire run`, open **Manage (pgweb)** on `postgres` in the dashboard, and select the `catalogdb` bookmark. Edit one product's price in SQL. Stop and rerun the AppHost and check that the edited value is still there.
+  Give the `postgres` server a writable named volume at the data mount for its PostgreSQL 18 image. The replacement container must be able to reuse the same volume. Leave Redis resource `cache` without a volume; it can rebuild the product list from PostgreSQL.
+  `aspire-academy check` inspects the mounts, not a container restart. pgweb and the persistent container lifetime are optional.
 hints:
-  - "The PostgreSQL hosting package already has `WithDataVolume()` and `WithPgWeb()`. Both go on the `AddPostgres` result."
-  - "`WithLifetime(ContainerLifetime.Persistent)` controls the container process. It doesn't create a volume."
+  - "Which resource owns the container filesystem? A logical database inside it doesn't own a mount."
+  - "Use `WithDataVolume()` on `postgres`. It selects the path for the configured image; don't use the PostgreSQL 17 mount path."
 docs:
   - title: Persist data with volumes
     url: https://aspire.dev/fundamentals/persist-data-volumes/
@@ -28,9 +23,13 @@ checks:
     resource: postgres
     path: /var/lib/postgresql
     hint: Call WithDataVolume() on the postgres server to mount the right directory for its image.
-  - id: catalog-admin-ui
-    name: pgweb is available to inspect the database
-    type: resource
-    resource: pgweb
-    kind: pgWebContainer
-    hint: Chain WithPgWeb() onto the postgres server.
+  - id: cache-has-no-data-volume
+    name: Redis has no data volume
+    type: volume
+    resource: cache
+    present: false
+    hint: Leave the response cache disposable; only PostgreSQL owns catalog data.
+wrongFails:
+  no-data-volume: [postgres-has-data-volume]
+  postgres-17-mount: [postgres-has-data-volume]
+  persists-cache: [cache-has-no-data-volume]

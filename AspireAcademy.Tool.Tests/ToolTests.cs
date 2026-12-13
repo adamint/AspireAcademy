@@ -83,6 +83,43 @@ public class CatalogTests
 public class MaterializerTests
 {
     [Fact]
+    public void SwitchingReplacesOnlyFilesTheLearnerDidntChange()
+    {
+        // A two-challenge track: the second one ships a new Shared.cs and a new fixture file.
+        var dir = Repo.TempDir();
+        void Write(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dir, path))!);
+            File.WriteAllText(Path.Combine(dir, path), text);
+        }
+        Write("app/Shared.cs", "app");
+        Write("app/Mine.cs", "app");
+        Write("app/AcademyFixtures.cs", "fixtures 1");
+        Write("one/solution/Mine.cs", "reference");
+        Write("two/starter/Shared.cs", "two");
+        Write("two/starter/Mine.cs", "two");
+        Write("two/starter/AcademyFixtures.cs", "fixtures 2");
+        var track = new Track { Directory = dir };
+        var one = new Challenge { Id = "one", Track = track, Directory = Path.Combine(dir, "one") };
+        var two = new Challenge { Id = "two", Track = track, Directory = Path.Combine(dir, "two") };
+        track.Challenges = [one, two];
+
+        var workspace = Repo.TempDir();
+        Materializer.Starter(one, workspace);
+        File.WriteAllText(Path.Combine(workspace, "Mine.cs"), "learner's own");
+        File.WriteAllText(Path.Combine(workspace, "AcademyFixtures.cs"), "edited anyway");
+        var (added, differing) = Materializer.AddProvidedFiles(two, workspace, newTrack: false);
+
+        Assert.Equal("two", File.ReadAllText(Path.Combine(workspace, "Shared.cs")));
+        Assert.Contains("Shared.cs", added);
+        Assert.Equal("learner's own", File.ReadAllText(Path.Combine(workspace, "Mine.cs")));
+        Assert.Equal(["Mine.cs"], differing);
+        Assert.Equal("fixtures 2", File.ReadAllText(Path.Combine(workspace, "AcademyFixtures.cs")));
+        // Newer than any build output, so an incremental build doesn't skip it.
+        Assert.True(File.GetLastWriteTimeUtc(Path.Combine(workspace, "AcademyFixtures.cs")) > DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    [Fact]
     public void StarterIncludesEarlierSolutionsButNotItsOwn()
     {
         var catalog = Catalog.Load(Repo.Curriculum);
@@ -139,7 +176,6 @@ public class MaterializerTests
         Assert.True(File.Exists(Path.Combine(root, "Bazaar.Worker", "OrderWorker.cs")));
         Assert.EndsWith("<!-- mine -->", File.ReadAllText(apiProject));
         Assert.Contains("Bazaar.Worker", message);
-        Assert.Contains("Bazaar.Api.csproj", message);
     }
 
     [Fact]

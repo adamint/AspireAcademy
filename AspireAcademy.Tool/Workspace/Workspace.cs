@@ -43,6 +43,9 @@ public sealed class LearnerWorkspace
 
 public static class Materializer
 {
+    // Grader-owned fixture files (routes a challenge's checks drive). Learners don't edit them, so `start` always replaces them.
+    public const string FixtureFileName = "AcademyFixtures.cs";
+
     static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", "node_modules", ".git", ".vs" };
 
     // Each challenge's starter/ (files it provides) and solution/ (what the learner changes) hold only what's new,
@@ -100,10 +103,13 @@ public static class Materializer
     }
 
     // When an existing workspace switches to a challenge that ships provided files (its starter/ folder), copy in the
-    // ones that are missing. Files the learner already has are never overwritten; differing ones are reported instead.
+    // ones that are missing. A file the learner has is replaced only when it's still exactly a version we shipped
+    // (the track's app, an earlier starter, or an earlier reference solution), so their own code is never overwritten.
+    // Differing ones are reported instead.
     public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root, bool newTrack)
     {
         List<string> added = [], differing = [];
+        var shipped = Layers(challenge, includeOwnSolution: false).Where(d => d != challenge.StarterDirectory).ToList();
         // Moving into another track also brings in what that track's app and earlier challenges provide (a test project,
         // say), but never earlier solutions: the learner's own version of those is already in the workspace.
         IEnumerable<string> sources = newTrack
@@ -119,19 +125,42 @@ public static class Materializer
                     continue;
                 }
                 var target = Path.Combine(root, relative);
+                if (Path.GetFileName(relative) == FixtureFileName)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    Replace(source, target);
+                    continue;
+                }
                 if (!File.Exists(target))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    File.Copy(source, target);
+                    Replace(source, target);
                     added.Add(relative);
                 }
                 else if (directory == challenge.StarterDirectory && File.ReadAllText(target) != File.ReadAllText(source))
                 {
-                    differing.Add(relative);
+                    var current = File.ReadAllText(target);
+                    if (shipped.Select(d => Path.Combine(d, relative)).Any(f => File.Exists(f) && File.ReadAllText(f) == current))
+                    {
+                        Replace(source, target);
+                        added.Add(relative);
+                    }
+                    else
+                    {
+                        differing.Add(relative);
+                    }
                 }
             }
         }
         return (added, differing);
+    }
+
+    // File.Copy keeps the source's timestamp, which can be older than the build output, and then an incremental
+    // build skips the new file. Stamp it so the next build picks it up.
+    static void Replace(string source, string target)
+    {
+        File.Copy(source, target, overwrite: true);
+        File.SetLastWriteTimeUtc(target, DateTime.UtcNow);
     }
 
     // Clears a workspace before --reset, keeping git history.

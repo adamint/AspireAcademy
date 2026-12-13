@@ -47,8 +47,14 @@ sealed class ProductStore(NpgsqlDataSource dataSource)
         return await reader.ReadAsync(cancellationToken) ? ReadProduct(reader) : null;
     }
 
+    public async Task<bool> SetPriceAsync(int id, decimal price, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("UPDATE products SET price = $1 WHERE id = $2");
+        command.Parameters.Add(new NpgsqlParameter<decimal> { NpgsqlDbType = NpgsqlDbType.Numeric, TypedValue = price });
+        command.Parameters.Add(new NpgsqlParameter<int> { NpgsqlDbType = NpgsqlDbType.Integer, TypedValue = id });
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
     private static Product ReadProduct(NpgsqlDataReader reader) =>
         new(reader.GetInt32(0), reader.GetString(1), reader.GetDecimal(2));
 }
-
-record Product(int Id, string Name, decimal Price);

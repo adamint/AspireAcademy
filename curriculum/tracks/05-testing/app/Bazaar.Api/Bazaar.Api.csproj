@@ -5,9 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Aspire.Npgsql" Version="17.0.1" />
-    <PackageReference Include="Aspire.RabbitMQ.Client" Version="17.0.1" />
-    <PackageReference Include="Aspire.StackExchange.Redis.OutputCaching" Version="17.0.1" />
     <ProjectReference Include="../Bazaar.ServiceDefaults/Bazaar.ServiceDefaults.csproj" />
   </ItemGroup>
 </Project>

@@ -2,43 +2,43 @@ id: basics-parameters
 title: Configure the store name with a parameter
 order: 4
 xp: 150
-summary: Move a setting into an AppHost parameter so each environment can set it without code changes.
+summary: Let the AppHost set the storefront heading without changing the build.
 lesson: 05-parameters
 task: |
-  Every Bazaar deployment wants its own store name. Right now it's whatever `Store:Name` happens to be in the web app's config, with "Bazaar" as the fallback.
+  Declare a non-secret `store-name` parameter in the AppHost. Supply a local value under `Parameters` in `Bazaar.AppHost/appsettings.json` and pass the parameter to `web` as `Store__Name`.
 
-  1. Add a parameter named `store-name` to the AppHost.
-  2. Pass it to `web` as the `Store__Name` environment variable.
-  3. Give it a local value in the AppHost's appsettings.json under `Parameters`.
-
-  Run `aspire run`, change the value, and restart. The page title follows it.
+  The storefront's `<h1>` must show the supplied name, including when an override replaces your local value. You don't need to change the storefront.
 hints:
-  - "`var storeName = builder.AddParameter(\"store-name\");` reads its value from configuration key `Parameters:store-name`."
-  - "`.WithEnvironment(\"Store__Name\", storeName)` on web. The double underscore becomes `Store:Name` in .NET configuration."
-  - "Without a value the dashboard asks you for one. Put `\"Parameters\": { \"store-name\": \"Bazaar\" }` in Bazaar.AppHost/appsettings.json to skip that."
+  - "Check the source of `Store__Name`. Can the AppHost supply a different name without editing the web app or the AppHost code?"
+  - "`builder.AddParameter(\"store-name\")` reads `Parameters:store-name`; supply a local value in the AppHost's appsettings.json."
+  - "Use `.WithEnvironment(\"Store__Name\", storeName)` on `web`, passing the result of `AddParameter`, not a string."
 docs:
   - title: External parameters
     url: https://aspire.dev/fundamentals/external-parameters/
 parameters:
-  store-name: Grader Test Market
+  store-name: Grader Test Market & Co
 checks:
   - id: store-name-parameter
-    name: The AppHost has a store-name parameter
+    name: The AppHost has a non-secret store-name parameter
     type: parameter
     resource: store-name
     secret: false
-    hint: Add builder.AddParameter("store-name"). It isn't a secret, so leave secret off.
+    hint: Check the parameter's name and whether it was marked secret in the AppHost.
   - id: web-gets-store-name
-    name: web gets the parameter as Store__Name
+    name: web receives the override in Store__Name
     type: env
     resource: web
     variable: Store__Name
-    value: Grader Test Market
-    hint: Chain .WithEnvironment("Store__Name", storeName) onto the web resource.
+    value: Grader Test Market & Co
+    hint: Check whether web receives the parameter or a literal copy of your local value.
   - id: web-shows-store-name
-    name: The web page shows the configured store name
+    name: The storefront heading renders the configured name
     type: http
     resource: web
     path: /
-    contains: Grader Test Market
-    hint: Bazaar.Web reads Store:Name, which is what Store__Name maps to.
+    contains: "<h1>Grader Test Market &amp; Co</h1>"
+    hint: Look at the visible heading, not just the browser tab title. Bazaar.Web reads Store:Name for both.
+wrongFails:
+  fixed-local-value: [web-gets-store-name, web-shows-store-name]
+  parameter-not-passed: [web-gets-store-name, web-shows-store-name]
+  title-only: [web-shows-store-name]

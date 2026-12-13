@@ -2,19 +2,14 @@ id: basics-service-discovery
 title: Replace the hardcoded API URL
 order: 3
 xp: 150
-summary: Connect the web app to the API with a reference and service discovery instead of a hardcoded URL.
+summary: Make the storefront follow the API's address and its data.
 lesson: 04-service-discovery
 task: |
-  `Bazaar.Web` still finds the API through `ApiBaseUrl` in its appsettings.json. That breaks as soon as the API runs on a different port, in a container, or in the cloud.
-
-  1. In the AppHost, give `web` a reference to `api`, and make `web` wait for `api` to be healthy before it starts.
-  2. In `Bazaar.Web`, point the HTTP client at `https+http://api` and delete `ApiBaseUrl`.
-
-  Run `aspire run` and open the web app. The products still load, and the dashboard shows the trace going from web to api.
+  Give `web` a reference to `api` and make it wait for API readiness, not for the API to exit. Set the named `api` client's base address in `Bazaar.Web` to `https+http://api`, remove `ApiBaseUrl` from its appsettings.json, and keep rendering the API's products at `/`.
 hints:
-  - "`.WithReference(api)` injects the API's URLs into web as configuration (`services__api__http__0` and friends)."
-  - "`.WaitFor(api)` keeps web from starting until api reports healthy, so the first request doesn't fail."
-  - "ServiceDefaults already turned on service discovery for every HttpClient. A base address of `https+http://api` means \"the api resource, preferring HTTPS\"."
+  - "Look for two separate things in the AppHost: a way for web to find api and a condition for starting web."
+  - "Add `.WithReference(api)` and `.WaitFor(api)` to `web`. The API is a long-running service, not a job that exits."
+  - "Use `new Uri(\"https+http://api\")` as the named client's `BaseAddress`. Keep using the client from `IHttpClientFactory` to fetch `/products`."
 docs:
   - title: Service discovery
     url: https://aspire.dev/fundamentals/service-discovery/
@@ -26,23 +21,54 @@ checks:
     type: reference
     from: web
     to: api
-    hint: Chain .WithReference(api) onto the web resource.
+    hint: Check the dependency from web to api in AppHost.cs. Startup order alone doesn't pass an address.
   - id: web-waits-for-api
-    name: web waits for api
+    name: web waits for api readiness
     type: waitsFor
     from: web
     to: api
-    hint: Chain .WaitFor(api) onto the web resource.
+    hint: Check what has to happen to api before web starts.
+  - id: web-does-not-wait-for-api-exit
+    name: web does not wait for api to exit
+    type: waitsFor
+    from: web
+    to: api
+    kind: completion
+    present: false
+    hint: Look for an extra wait that treats api as a run-to-completion job.
   - id: web-gets-api-url
-    name: web receives the API's URL through configuration
+    name: web gets the HTTP address from the api resource
     type: env
     resource: web
     variable: services__api__http__0
-    hint: .WithReference(api) is what sets this variable.
+    value: "{api.bindings.http.url}"
+    hint: Check that web gets the endpoint from api rather than a fixed URL entered in the AppHost.
   - id: web-shows-products
-    name: The web app loads products from the API
+    name: The storefront shows the original first product
     type: http
     resource: web
     path: /
-    contains: Walnut desk organizer
-    hint: Set the HTTP client's BaseAddress to new Uri("https+http://api") in Bazaar.Web/Program.cs.
+    contains: "<li>Walnut desk organizer:"
+    hint: Check the named client's base address and the call to /products in Bazaar.Web/Program.cs.
+  - id: api-renames-product
+    name: The API accepts a catalog change
+    type: http
+    resource: api
+    method: POST
+    path: /_academy/rename-first-product
+    body: '{"name":"Copper kettle"}'
+    status: 204
+    hint: Check that Bazaar.Api still calls MapAcademyFixtures; the grader supplies its Development-only rename route.
+  - id: web-shows-updated-product
+    name: The storefront shows the updated product instead of the old one
+    type: http
+    resource: web
+    path: /
+    contains: "<li>Copper kettle:"
+    notContains: "<li>Walnut desk organizer:"
+    hint: Check that the storefront loads /products on each request instead of rendering a saved copy of the catalog.
+wrongFails:
+  extra-completion-wait: [web-does-not-wait-for-api-exit]
+  hardcoded-url: [web-shows-products, web-shows-updated-product]
+  no-wait: [web-waits-for-api]
+  static-storefront: [web-shows-updated-product]

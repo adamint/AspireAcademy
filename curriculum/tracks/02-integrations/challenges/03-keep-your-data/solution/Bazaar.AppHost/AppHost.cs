@@ -2,9 +2,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var storeName = builder.AddParameter("store-name");
 var postgres = builder.AddPostgres("postgres")
-    .WithDataVolume()
-    .WithLifetime(ContainerLifetime.Persistent)
-    .WithPgWeb();
+    .WithDataVolume();
 var catalogdb = postgres.AddDatabase("catalogdb");
 var cache = builder.AddRedis("cache");
 

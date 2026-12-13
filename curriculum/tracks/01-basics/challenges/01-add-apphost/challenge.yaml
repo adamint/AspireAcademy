@@ -5,17 +5,13 @@ xp: 100
 summary: Add an AppHost to Bazaar that runs the API and the web app.
 lesson: 02-add-an-apphost
 task: |
-  Bazaar runs as two separate `dotnet run` processes today. Add an AppHost so one command starts both.
+  From the folder with `Bazaar.slnx`, run `aspire init --language csharp` or create `Bazaar.AppHost` by hand. Add that project to the solution if it isn't listed already.
 
-  1. Run `aspire init` in the workspace (or add a `Bazaar.AppHost` project by hand).
-  2. Add the API as a resource named `api` and the web app as a resource named `web`.
-  3. Make `web` reachable from outside, since it's the part users open in a browser.
-
-  Then run `aspire run` and open the dashboard. Both resources should be there.
+  Register `Bazaar.Api/Bazaar.Api.csproj` as `api` and `Bazaar.Web/Bazaar.Web.csproj` as `web`. Keep both HTTP endpoints, but mark only `web` as external. Leave `ApiBaseUrl` alone for now.
 hints:
-  - "`aspire init` detects `Bazaar.slnx` and creates `Bazaar.AppHost/` for you. It doesn't touch your services."
-  - "Existing .NET projects are added with `builder.AddDotnetProject(name, path)`. The path is relative to the AppHost folder, so the API is `../Bazaar.Api/Bazaar.Api.csproj`."
-  - "Chain `.WithExternalHttpEndpoints()` onto the web resource."
+  - "Check which project each resource starts and which one a browser should open."
+  - "Use `AddDotnetProject(name, path)`. The path is relative to `Bazaar.AppHost/`, so the API is `../Bazaar.Api/Bazaar.Api.csproj`."
+  - "Chain `.WithExternalHttpEndpoints()` onto `web` only."
 docs:
   - title: Add Aspire to an existing app
     url: https://aspire.dev/get-started/add-aspire-existing-app/
@@ -27,17 +23,33 @@ checks:
     type: resource
     resource: api
     kind: project
-    hint: Add it with builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj").
+    hint: Check the resource name and project registration for Bazaar.Api in AppHost.cs.
   - id: web-resource
     name: The web app is a project resource named "web"
     type: resource
     resource: web
     kind: project
-    hint: Add it with builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj").
+    hint: Check the resource name and project registration for Bazaar.Web in AppHost.cs.
   - id: web-external
     name: The web app has an external HTTP endpoint
     type: endpoint
     resource: web
     scheme: http
     external: true
-    hint: Chain .WithExternalHttpEndpoints() onto the web resource.
+    hint: Check whether the web resource's HTTP endpoint is marked external.
+  - id: api-http
+    name: The API has an HTTP endpoint
+    type: endpoint
+    resource: api
+    scheme: http
+    hint: Check that Bazaar.Api still uses its http launch profile with an application URL.
+  - id: api-not-external
+    name: The API has no external endpoints
+    type: endpoint
+    resource: api
+    external: true
+    present: false
+    hint: Check whether the API resource is marked external by mistake.
+wrongFails:
+  wrong-resource-name: [api-resource, api-http, api-not-external]
+  exposes-api: [api-not-external]

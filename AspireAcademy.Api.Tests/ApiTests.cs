@@ -188,13 +188,13 @@ public class EndpointTests : IClassFixture<TestHost>
     public async Task ChallengeResultsAwardXpOnlyWhenEveryCheckPassed()
     {
         var client = await host.SignedInAsync("grader-user");
-        var ids = new[] { "apphost", "builds", "api-resource", "web-resource" };
+        var ids = new[] { "apphost", "builds" }.Concat(ContentIndex.Load().Challenges["basics-add-apphost"].Checks.Select(c => c.Id)).ToList();
         var partial = await Json(await client.PostAsJsonAsync("/api/me/challenges/basics-add-apphost/results",
-            new { results = ids.Select(id => new { id, passed = true }), toolVersion = "0.1.0" }));
+            new { results = ids.SkipLast(1).Select(id => new { id, passed = true }), toolVersion = "0.1.0" }));
         Assert.Equal(0, partial.GetProperty("xp").GetInt32());
 
         var full = await Json(await client.PostAsJsonAsync("/api/me/challenges/basics-add-apphost/results",
-            new { results = ids.Append("web-external").Select(id => new { id, passed = true }), toolVersion = "0.1.0" }));
+            new { results = ids.Select(id => new { id, passed = true }), toolVersion = "0.1.0" }));
         Assert.Equal(100, full.GetProperty("xp").GetInt32());
         Assert.Contains("basics-add-apphost", full.GetProperty("profile").GetProperty("challenges").EnumerateArray().Select(c => c.GetString()));
 

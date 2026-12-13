@@ -4,9 +4,7 @@ order: 3
 challenge: basics-service-defaults
 ---
 
-Running under Aspire gets you a dashboard, but right now it's mostly empty. Your services don't send any telemetry, and Aspire can't tell a healthy API from one that's stuck at startup. ServiceDefaults fixes both in one shared project.
-
-## Add the project
+Give `api` and `web` a readiness probe. A process can be Running before it's ready to serve requests.
 
 ```bash
 dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults
@@ -15,52 +13,15 @@ dotnet add Bazaar.Api reference Bazaar.ServiceDefaults
 dotnet add Bazaar.Web reference Bazaar.ServiceDefaults
 ```
 
-It's a normal class library with one file, `Extensions.cs`, that you own and can edit. It sets up:
+In each `Program.cs`, call `builder.AddServiceDefaults()` before `builder.Build()` and `app.MapDefaultEndpoints()` after it. The shared project belongs to your app. The template configures OpenTelemetry and adds resilience and service discovery to factory-created `HttpClient` instances (not `new HttpClient()`). Export still needs an OTLP destination.
 
-- OpenTelemetry logs, metrics and traces, exported to the dashboard
-- service discovery for every `HttpClient`
-- standard resilience (retries, timeouts, circuit breakers) for outgoing HTTP
-- health check endpoints
+`MapDefaultEndpoints()` maps two routes in Development. Both Bazaar launch profiles are named `http` and set `ASPNETCORE_ENVIRONMENT=Development`.
 
-## Use it in both services
+- `/health` runs all registered checks and returns 503 if the result is unhealthy.
+- `/alive` runs only checks tagged `live`. The template's `self` check says nothing about the catalog or a database.
 
-Two lines per service:
-
-```csharp
-var builder = WebApplication.CreateBuilder(args);
-
-builder.AddServiceDefaults();
-
-// ...your existing registrations
-
-var app = builder.Build();
-
-app.MapDefaultEndpoints();
-```
-
-`MapDefaultEndpoints()` maps `/health` (is it ready for traffic?) and `/alive` (is the process OK?). By default they're only mapped in Development, so you don't expose them publicly by accident. Aspire runs your projects with their Development launch profile, so locally they're there.
-
-## Tell the AppHost about them
-
-The services have health endpoints now, but the AppHost doesn't know to use them:
-
-```csharp
-var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
-    .WithHttpHealthCheck("/health");
-
-builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
-    .WithExternalHttpEndpoints()
-    .WithHttpHealthCheck("/health");
-```
-
-Now the dashboard shows each resource as Healthy or Unhealthy based on a real request, not just "the process is running". That also matters for `WaitFor`, which you'll use in the next lesson.
+In `Bazaar.AppHost/AppHost.cs`, chain `.WithHttpHealthCheck("/health")` onto both resources. This tells the AppHost what to probe; it doesn't create a route in either service.
 
 ## Try it
 
-Run `aspire run`, open the dashboard and click through **Structured logs** and **Traces**. Request the web page a few times and watch the traces show up. Then:
-
-```bash
-aspire-academy check
-```
-
-This check starts your app and waits for both services to report healthy, so it takes a bit longer than the last one.
+Run `aspire-academy check`. On the API, `?simulate-not-ready=1` makes the starter's untagged check fail. Predict the status from `/health` and `/alive` with that query before you look at the results.

@@ -1,10 +1,17 @@
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+builder.AddAcademyFixtures();
 
 var app = builder.Build();
 
-app.MapDefaultEndpoints();
+if (app.Environment.IsDevelopment())
+{
+    app.MapGet("/health", () => "Healthy");
+    app.MapHealthChecks("/alive", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") });
+}
 
 Product[] products =
 [
@@ -18,4 +25,8 @@ app.MapGet("/products", () => products);
 app.MapGet("/products/{id:int}", (int id) =>
     products.FirstOrDefault(p => p.Id == id) is { } product ? Results.Ok(product) : Results.NotFound());
 
+app.MapAcademyFixtures(products);
+
 app.Run();
+
+record Product(int Id, string Name, decimal Price);

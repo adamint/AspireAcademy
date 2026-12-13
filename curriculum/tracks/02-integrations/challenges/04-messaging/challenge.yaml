@@ -1,24 +1,23 @@
 id: integrations-messaging
-title: Send orders to a worker
+title: Accepted is not processed
 order: 4
 xp: 175
-summary: Connect the API and a background worker to a RabbitMQ broker.
+summary: Find why RabbitMQ accepts Bazaar orders but the worker leaves them pending.
 lesson: 04-messaging
 mode: run
 task: |
-  Send an order message from the API to a worker instead of doing the work in the HTTP request.
+  The supplied publisher and worker have a delivery bug. Connect them to RabbitMQ, then find why an accepted order stays `pending`.
 
-  This starter includes `Bazaar.Worker`, `Bazaar.Api/OrderEndpoints.cs`, and both client package references. If you're continuing in an existing workspace, `aspire-academy start integrations-messaging --reset` loads those files and the earlier reference solutions. Save any local changes you want to keep first.
+  1. Add `Aspire.Hosting.RabbitMQ` (17.0.1) to the AppHost and declare RabbitMQ resource `messaging`. Add `../Bazaar.Worker/Bazaar.Worker.csproj` as project `worker`. Both projects reference and wait for `messaging`; the worker also references and waits for `catalogdb`. Add the worker to `Bazaar.slnx`.
+  2. In `Bazaar.Api/Program.cs`, add `builder.AddRabbitMQClient("messaging")` and register `OrderStatusStore` as a singleton. Call its `InitializeAsync()` before serving requests, like `ProductStore`. Call `app.MapOrderEndpoints()`. The worker's client registrations are supplied.
 
-  1. Add `Aspire.Hosting.RabbitMQ` (17.0.1) to `Bazaar.AppHost` and add a RabbitMQ server named `messaging`.
-  2. Add `Bazaar.Worker` to the AppHost as a project resource named `worker`. Give `api` and `worker` a reference to `messaging` and make both wait for it.
-  3. In `Bazaar.Api/Program.cs`, register the RabbitMQ client for `messaging` and call `app.MapOrderEndpoints()`. The worker's client is already registered.
+  Once `POST /orders` returns 202, follow the publisher in `Bazaar.Api/OrderEndpoints.cs` and the subscription in `Bazaar.Worker/OrderWorker.cs`. Repair delivery so the worker updates the same order to `processed` before acknowledging it. Keep the API's validation and publisher confirm; don't move processing into the request.
 
-  Run `aspire run`. POST `{"productId":5,"quantity":1}` as JSON to `/orders` on the API. Look for a `202 Accepted` response and the matching order ID in the worker's logs.
+  Keep the supplied Development status routes. `aspire-academy check` submits one order for product 2, quantity 3, polls `/development/orders/recent/2/3` for the worker's update, and checks that quantity 0 returns 400.
 hints:
-  - "Call `AddDotnetProject` with a path relative to the AppHost: `../Bazaar.Worker/Bazaar.Worker.csproj`."
-  - "A wait doesn't inject a connection string. Both projects need `WithReference` as well as `WaitFor`."
-  - "`builder.AddRabbitMQClient(\"messaging\")` registers the connection the provided API endpoint uses."
+  - "If 202 comes back but the worker never logs that order ID, check where the message went before looking at the SQL."
+  - "Compare the routing key on `BasicPublishAsync` with the queue passed to `BasicConsumeAsync`. A broker can accept a message in a queue the worker doesn't subscribe to."
+  - 'Make the worker consume `order-placed`. Keep `autoAck: false` and acknowledge only after the status write.'
 docs:
   - title: Set up RabbitMQ in the AppHost
     url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
@@ -61,3 +60,53 @@ checks:
     from: worker
     to: messaging
     hint: Call WaitFor(messaging) on worker.
+  - id: worker-gets-catalog-connection
+    name: worker receives the catalogdb connection string
+    type: env
+    resource: worker
+    variable: ConnectionStrings__catalogdb
+    contains: "{catalogdb.connectionString}"
+    hint: The worker writes order status to catalogdb, not to the server's default database.
+  - id: no-order-before-submit
+    name: No matching order exists before the request
+    type: http
+    resource: api
+    path: /development/orders/recent/2/3
+    status: 404
+    hint: The development status route should read actual order state and return 404 when there is no row.
+  - id: valid-order-accepted
+    name: The API accepts a valid order
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":2,"quantity":3}'
+    status: 202
+    json:
+      "/productId": "2"
+      "/quantity": "3"
+    hint: In OrderEndpoints, keep validation followed by a confirmed publish and return the accepted order.
+  - id: worker-processes-order
+    name: The accepted order becomes processed
+    type: http
+    resource: api
+    path: /development/orders/recent/2/3
+    within: 12
+    json:
+      "/productId": "2"
+      "/quantity": "3"
+      "/status": processed
+    hint: Compare the published routing key and the subscribed queue, then check the worker's status write.
+  - id: invalid-order-rejected
+    name: The API rejects zero quantity
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":2,"quantity":0}'
+    status: 400
+    hint: Reject nonpositive quantities before creating an order or publishing a message.
+wrongFails:
+  worker-no-reference: [worker-references-messaging, worker-processes-order]
+  wrong-queue: [worker-processes-order]
+  accept-without-publish: [worker-processes-order]

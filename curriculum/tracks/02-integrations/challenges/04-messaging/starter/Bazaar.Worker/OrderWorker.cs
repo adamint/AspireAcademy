@@ -1,10 +1,12 @@
-using System.Text;
+using System.Text.Json;
+using Npgsql;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
-sealed class OrderWorker(IConnection connection, ILogger<OrderWorker> logger) : BackgroundService
+sealed class OrderWorker(IConnection connection, NpgsqlDataSource dataSource, ILogger<OrderWorker> logger) : BackgroundService
 {
-    private const string QueueName = "order-placed";
+    private const string QueueName = "orders";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -15,7 +17,21 @@ sealed class OrderWorker(IConnection connection, ILogger<OrderWorker> logger) : 
         var consumer = new AsyncEventingBasicConsumer(channel);
         consumer.ReceivedAsync += async (_, delivery) =>
         {
-            logger.LogInformation("Order placed: {Order}", Encoding.UTF8.GetString(delivery.Body.Span));
+            var order = JsonSerializer.Deserialize<OrderPlaced>(delivery.Body.Span, JsonOptions)
+                ?? throw new InvalidOperationException("Missing order payload.");
+            await using var command = dataSource.CreateCommand("""
+                UPDATE order_status SET processed = true
+                WHERE order_id = $1 AND product_id = $2 AND quantity = $3
+                """);
+            command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = order.OrderId });
+            command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = order.ProductId });
+            command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = order.Quantity });
+            if (await command.ExecuteNonQueryAsync(delivery.CancellationToken) != 1)
+            {
+                throw new InvalidOperationException($"Order {order.OrderId} has no matching status row.");
+            }
+
+            logger.LogInformation("Processed order {OrderId}", order.OrderId);
             await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false,
                 cancellationToken: delivery.CancellationToken);
         };
@@ -23,4 +39,6 @@ sealed class OrderWorker(IConnection connection, ILogger<OrderWorker> logger) : 
         await channel.BasicConsumeAsync(QueueName, autoAck: false, consumer, stoppingToken);
         await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
     }
+
+    private sealed record OrderPlaced(Guid OrderId, int ProductId, int Quantity);
 }

@@ -10,7 +10,8 @@ static class OrderEndpoints
         app.MapPost("/orders", PlaceOrderAsync);
 
     private static async Task<IResult> PlaceOrderAsync(
-        OrderRequest request, ProductStore store, IConnection connection, CancellationToken cancellationToken)
+        OrderRequest request, ProductStore store, OrderStatusStore orders,
+        IConnection connection, CancellationToken cancellationToken)
     {
         if (request.ProductId <= 0 || request.Quantity <= 0)
         {
@@ -23,6 +24,7 @@ static class OrderEndpoints
         }
 
         var order = new OrderPlaced(Guid.NewGuid(), request.ProductId, request.Quantity);
+        await orders.InsertAsync(order.OrderId, order.ProductId, order.Quantity, cancellationToken);
         var options = new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true);
         await using var channel = await connection.CreateChannelAsync(options, cancellationToken);

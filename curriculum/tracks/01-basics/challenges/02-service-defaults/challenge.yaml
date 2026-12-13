@@ -2,49 +2,52 @@ id: basics-service-defaults
 title: Add ServiceDefaults and health checks
 order: 2
 xp: 150
-summary: Give both services telemetry, resilience and health endpoints, and let Aspire watch their health.
+summary: Give both services readiness endpoints and point the AppHost at them.
 lesson: 03-service-defaults
 task: |
-  Your services run under Aspire now, but Aspire can't tell whether they're actually healthy, and they don't send it any telemetry.
+  Add `Bazaar.ServiceDefaults` to the solution and reference it from `Bazaar.Api` and `Bazaar.Web`. Call `AddServiceDefaults()` and `MapDefaultEndpoints()` in both apps. Configure the AppHost to probe `/health` on `api` and `web`.
 
-  1. Add a `Bazaar.ServiceDefaults` project and reference it from `Bazaar.Api` and `Bazaar.Web`.
-  2. Call `builder.AddServiceDefaults()` and `app.MapDefaultEndpoints()` in both services.
-  3. In the AppHost, give `api` and `web` an HTTP health check on `/health`.
-
-  Run `aspire run`. Both resources should show as Healthy, and logs and traces start showing up in the dashboard.
+  With `?simulate-not-ready=1`, the API's `/health` should return 503, but `/alive` should still return 200.
 hints:
-  - "`dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults` creates the project. Then `dotnet add Bazaar.Api reference Bazaar.ServiceDefaults` (and the same for Web)."
-  - "`MapDefaultEndpoints()` maps `/health` and `/alive`, but only in Development. Aspire runs your services with the Development launch profile, so that's fine locally."
-  - "In AppHost.cs, chain `.WithHttpHealthCheck(\"/health\")` onto both project resources."
+  - "Check which health checks should run on each route. The starter's catalog check is not tagged `live`."
+  - "`dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults` gives you `AddServiceDefaults()` and `MapDefaultEndpoints()`; call both in each app."
+  - "Chain `.WithHttpHealthCheck(\"/health\")` onto `api` and `web` in `AppHost.cs`."
 docs:
   - title: Service defaults
-    url: https://aspire.dev/fundamentals/service-defaults/
+    url: https://aspire.dev/get-started/csharp-service-defaults/
   - title: Health checks
     url: https://aspire.dev/fundamentals/health-checks/
 checks:
   - id: api-health-check
-    name: The api resource has a health check
+    name: The AppHost probes api
     type: healthCheck
     resource: api
-    hint: Chain .WithHttpHealthCheck("/health") onto the api resource.
+    hint: Check the probe registration on api in AppHost.cs, not the route registration in Bazaar.Api.
   - id: web-health-check
-    name: The web resource has a health check
+    name: The AppHost probes web
     type: healthCheck
     resource: web
-    hint: Chain .WithHttpHealthCheck("/health") onto the web resource.
-  - id: api-healthy
-    name: The API starts and reports healthy
-    type: healthy
-    resource: api
-    hint: Make sure Bazaar.Api calls builder.AddServiceDefaults() and app.MapDefaultEndpoints().
+    hint: Check the probe registration on web in AppHost.cs, not the route registration in Bazaar.Web.
   - id: api-health-endpoint
-    name: The API serves /health
+    name: API readiness fails when the catalog is not ready
     type: http
     resource: api
-    path: /health
-    hint: app.MapDefaultEndpoints() in Bazaar.Api maps /health.
-  - id: web-healthy
-    name: The web app starts and reports healthy
-    type: healthy
+    path: /health?simulate-not-ready=1
+    status: 503
+    hint: Check that Bazaar.Api maps /health to the registered checks instead of returning a fixed response.
+  - id: api-alive-endpoint
+    name: API liveness still passes when the catalog is not ready
+    type: http
+    resource: api
+    path: /alive?simulate-not-ready=1
+    hint: Check that Bazaar.Api maps /alive in Development and only runs checks tagged live there.
+  - id: web-health-endpoint
+    name: The web app serves /health
+    type: http
     resource: web
-    hint: Make sure Bazaar.Web calls builder.AddServiceDefaults() and app.MapDefaultEndpoints().
+    path: /health
+    hint: Check the endpoint mapping in Bazaar.Web. A working AppHost probe doesn't guarantee /health exists.
+wrongFails:
+  no-health-check: [api-health-check, web-health-check]
+  static-health: [api-health-endpoint]
+  web-ping-probe: [web-health-endpoint]

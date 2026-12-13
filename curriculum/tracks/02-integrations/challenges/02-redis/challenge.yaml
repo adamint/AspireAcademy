@@ -1,22 +1,22 @@
 id: integrations-redis
-title: Cache the catalog with Redis
+title: Which response is stale?
 order: 2
 xp: 150
-summary: Give the API a Redis-backed output cache for the product list.
+summary: Diagnose why the product list misses Redis, without caching product detail.
 lesson: 02-redis
 mode: run
 task: |
-  `GET /products` queries PostgreSQL on each request. Let the API reuse the response for a short time.
+  Keep the product list in Redis without caching product detail.
 
-  1. Add `Aspire.Hosting.Redis` (17.0.1) to `Bazaar.AppHost` and add a Redis resource named `cache`.
-  2. Give `api` a reference to `cache` and make it wait for `cache`. Keep the database wiring.
-  3. Add `Aspire.StackExchange.Redis.OutputCaching` (17.0.1) to `Bazaar.Api`. Register Redis output caching for `cache`, add the output cache middleware, and opt `GET /products` in. Leave the product-by-ID route uncached.
+  1. Add `Aspire.Hosting.Redis` (17.0.1) to the AppHost. Add Redis resource `cache`; `api` must reference it and wait for it.
+  2. Use the supplied Redis client package in `Bazaar.Api`: call `builder.AddRedisOutputCache("cache")` and `app.UseOutputCache()`.
+  3. Cache only `GET /products`. Tag the policy `catalog` and set its expiration to two minutes. `GET /products/{id}` must keep reading PostgreSQL.
 
-  Run `aspire run` and open the store twice. In the dashboard, compare the traces for the two `/products` requests. The first request queries PostgreSQL; a cache hit doesn't run the handler.
+  `aspire-academy check` reads both routes, changes product 5's price in PostgreSQL, and reads them again. The list should keep the old price until the supplied Development endpoint evicts the `catalog` tag from Redis. Detail should see the edit right away.
 hints:
-  - "Redis is a resource in its own right. Use `AddRedis(\"cache\")` and pass the returned resource to both wiring calls."
-  - "`AddRedisOutputCache(\"cache\")` uses the connection name, not a hostname. The reference supplies `ConnectionStrings__cache`."
-  - "Call `UseOutputCache()` on the built API app and chain `CacheOutput()` onto the product list route."
+  - "After registering the Redis store and middleware, which route actually opts into caching?"
+  - "Put the policy on the list route, not on both routes or on the whole API."
+  - 'Append `.CacheOutput(policy => policy.Tag("catalog").Expire(TimeSpan.FromMinutes(2)))` to the list endpoint.'
 docs:
   - title: Set up Redis output caching in the AppHost
     url: https://aspire.dev/integrations/caching/redis-output/redis-output-host/
@@ -48,3 +48,70 @@ checks:
     variable: ConnectionStrings__cache
     contains: "{cache.connectionString}"
     hint: Make sure the reference uses cache as its connection name.
+  - id: prime-list
+    name: The first list response has product 5 at its starting price
+    type: http
+    resource: api
+    path: /products
+    json:
+      "/4/id": "5"
+      "/4/price": "42.00"
+    hint: Keep the list backed by ProductStore; this request starts with a fresh database.
+  - id: prime-detail
+    name: The first detail response has product 5 at its starting price
+    type: http
+    resource: api
+    path: /products/5
+    json:
+      "/id": "5"
+      "/price": "42.00"
+    hint: Keep the product-by-ID route mapped to the catalog database.
+  - id: change-price
+    name: The Development price edit succeeds
+    type: http
+    resource: api
+    method: PUT
+    path: /development/catalog/5/price
+    body: '{"price":43.25}'
+    status: 204
+    hint: Keep the supplied price edit mapped; it changes PostgreSQL without touching Redis.
+  - id: detail-stays-fresh
+    name: Product detail sees the edited price
+    type: http
+    resource: api
+    path: /products/5
+    json:
+      "/id": "5"
+      "/price": "43.25"
+    hint: Look for an output cache policy that applies to detail as well as the list.
+  - id: list-serves-old-price
+    name: The cached list still serves the original price
+    type: http
+    resource: api
+    path: /products
+    json:
+      "/4/id": "5"
+      "/4/price": "42.00"
+    hint: Check whether the list route opts into output caching and keeps its entry through the edit.
+  - id: evict-redis-catalog
+    name: The Development endpoint evicts the catalog tag from Redis
+    type: http
+    resource: api
+    method: POST
+    path: /development/cache/catalog/evict
+    status: 204
+    hint: Keep the supplied eviction route mapped and check the Redis connection named cache.
+  - id: list-refreshes-after-eviction
+    name: The list sees the edited price after Redis eviction
+    type: http
+    resource: api
+    path: /products
+    json:
+      "/4/id": "5"
+      "/4/price": "43.25"
+    hint: Check the list's tag and whether its output-cache store is Redis rather than API memory.
+wrongFails:
+  no-cache-reference: [api-references-cache, api-gets-cache-connection]
+  middleware-only: [list-serves-old-price]
+  in-memory-store: [list-refreshes-after-eviction]
+  caches-detail: [detail-stays-fresh]

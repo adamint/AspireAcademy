@@ -1,42 +1,19 @@
 ---
-title: Send orders to a worker
+title: Accepted is not processed
 order: 4
 challenge: integrations-messaging
 ---
 
-`POST /orders` should be able to accept an order without waiting for a worker to process it. Give the API and the worker a RabbitMQ broker in common. The API publishes an `order-placed` message, and the worker consumes it whenever it's running.
+Connect the supplied publisher and worker to RabbitMQ. Once an order gets `202 Accepted`, check what the worker did with it.
 
-The starter includes both sides of the queue code. Start the challenge in a fresh workspace or use `aspire-academy start integrations-messaging --reset` after saving any local changes you want to keep. Switching without `--reset` won't add `Bazaar.Worker` or the provided API files.
+The API returns `202` after the broker confirms the publish. It publishes with `mandatory` and confirm tracking, so an unroutable message isn't silently accepted. A routed message can still sit in a queue the worker doesn't read. The worker acknowledges a delivery **after** writing the order's `processed` state to PostgreSQL. Seeing `processed` proves the write, not that RabbitMQ received the acknowledgment.
 
-## Give both projects the same broker
-
-The broker belongs in the AppHost alongside PostgreSQL and Redis. A worker is a project resource, even though it doesn't listen for HTTP. The pattern for adding a project and wiring it to a broker looks like this:
-
-```csharp
-var broker = builder.AddRabbitMQ("notifications");
-
-builder.AddDotnetProject("mailer", "../Mailer/Mailer.csproj")
-    .WithReference(broker)
-    .WaitFor(broker);
-```
-
-For Bazaar, use the `messaging` resource name and wire it to both `api` and `worker`. The worker doesn't need a reference to the API. The queue is how they communicate. Both projects need a reference for configuration and a wait so they don't try to connect while RabbitMQ is starting. Check for `ConnectionStrings__messaging` on both projects in the dashboard if one connects and the other doesn't.
-
-## Check what was accepted
-
-The starter has the `Aspire.RabbitMQ.Client` package in both projects. The worker already registers the client. On the API side, register it with the broker's resource name and map the supplied order endpoint. That registration injects an `IConnection`; the endpoint and the worker open channels on their own connections.
-
-Both sides declare the same durable queue. That way, the API can publish before the worker has subscribed. `202 Accepted` means the broker confirmed the publish, not that an order has been processed. In this example processing is just a log line. The worker acknowledges the delivery after logging it. A real worker would also need to handle redelivery and avoid doing the same work twice.
-
-See [RabbitMQ hosting](https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/) and [the RabbitMQ client integration](https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-connect/) for the AppHost and service APIs.
-
-## Try it
-
-Run `aspire run`. Copy the `api` URL from the dashboard into `API_URL`, then send an order for the skillet:
+Run `aspire-academy check`. If the app is running, set `API_URL` to the API address. Submit an order, then set `ORDER_ID` from the response:
 
 ```bash
 curl -i "$API_URL/orders" -H 'Content-Type: application/json' \
-  -d '{"productId":5,"quantity":1}'
+  -d '{"productId":2,"quantity":3}'
+curl "$API_URL/development/orders/$ORDER_ID"
 ```
 
-Look for `202 Accepted` and an `orderId` in the response. Open the `worker` logs and find the same ID. Stop the app and run `aspire-academy check` to check how both projects are wired to the broker.
+Which boundary has your order crossed when the second request still says `pending`?
