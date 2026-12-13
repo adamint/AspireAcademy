@@ -9,7 +9,7 @@ task: |
   Use the supplied `Bazaar.Tests` project.
 
   1. In `Bazaar.AppHost/AppHost.cs`, attach the named PostgreSQL volume only when `Bazaar:PersistCatalog` is `true` (the default). Keep `postgres` and `catalogdb` in both cases. Expose the AppHost entry point with `public partial class Program { }`.
-  2. Write an xUnit class fixture named `BazaarFixture`. Give it a `StartAsync` helper that accepts AppHost arguments and always disables the catalog volume. Build and start the app, wait for `web` to be healthy with a deadline, and have the fixture dispose the app after the class finishes.
+  2. Write an xUnit class fixture named `BazaarFixture`. Give it a `StartAsync` helper that accepts AppHost arguments and always disables the catalog volume. Remove `worker` from the test builder before building: these tests read the catalog, not the order queue. Start the app, wait for `web` to be healthy with a deadline, and dispose the app after the class finishes.
   3. In a partial test class named `BazaarTests`, use the fixture's `CreateHttpClient("web")` client to GET `/`. Assert that the page contains `Walnut desk organizer`, not just that the request succeeded.
 
   With Docker running, run `aspire-academy check`.

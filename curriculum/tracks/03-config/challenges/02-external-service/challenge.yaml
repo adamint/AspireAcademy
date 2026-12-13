@@ -11,7 +11,7 @@ task: |
   3. Map `GET /shipping/quote`. Return the partner's `amount` and `currency` only when the amount is present and nonnegative and the currency is three uppercase ASCII letters.
   4. Give the call a 2-second total budget, including any retries. Return a generic 502 titled `Shipping quote unavailable.` for an upstream HTTP error, timeout or invalid quote. Don't turn caller cancellation into a 502.
 hints:
-  - Declare the partner with `AddExternalService`. `WithReference` passes its URI only to the projects that need it.
+  - The partner is already running somewhere else. Bazaar needs its address in the API, not a process to start or a service to wait for.
   - Try `https+http://shipping/` as the client base address. Let discovery add the configured path; make the DTO's amount nullable so a missing amount isn't zero.
   - Set `HttpClient.Timeout` on the named client and treat `OperationCanceledException` as a timeout only if the request token wasn't canceled.
 docs:
@@ -22,10 +22,11 @@ docs:
 parameters:
   shipping-url: https://quote-fixture.invalid/v1/
 wrongFails:
-  url-in-api-settings: [api-references-shipping, api-discovers-shipping]
+  url-in-api-settings: [api-references-shipping, api-discovers-shipping, shipping-uses-discovered-path, shipping-fixture-returns-empty-quote, shipping-fixture-delays-response]
   duplicates-partner-prefix: [shipping-uses-discovered-path]
   allows-empty-quote: [shipping-rejects-empty-quote]
   no-timeout-fallback: [shipping-times-out]
+  three-second-timeout: [shipping-times-out]
 checks:
   - id: shipping-external-resource
     name: Shipping is an external service
@@ -88,11 +89,12 @@ checks:
     status: 204
     hint: Leave AcademyFixtures.cs in place and wire the AppHost setting into the `shipping` reference.
   - id: shipping-times-out
-    name: A slow response produces a generic 502
+    name: A slow partner gets a prompt, generic 502
     type: http
     resource: api
     path: /shipping/quote
     status: 502
+    maxSeconds: 2.8
     json:
       /title: Shipping quote unavailable.
-    hint: Check the timeout on the named client and what the handler does when that timeout cancels the call.
+    hint: Check the total timeout on the named client, including retries, and how the handler responds when it expires.

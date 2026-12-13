@@ -19,10 +19,13 @@ Expose the AppHost's entry point by adding `public partial class Program { }` at
 ```csharp
 var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Program>(
     [.. args, "--Bazaar:PersistCatalog=false"], cancellationToken);
+appHost.Resources.Remove(appHost.Resources.Single(resource => resource.Name == "worker"));
 var app = await appHost.BuildAsync(cancellationToken);
 await app.StartAsync(cancellationToken);
 await app.ResourceNotifications.WaitForResourceHealthyAsync("web", cancellationToken);
 ```
+
+The catalog doesn't depend on the order worker. Remove it from the test builder, not the AppHost, so normal runs still start it.
 
 `StartAsync` on the app starts orchestration; it doesn't mean `web` can serve requests yet. Give startup and the readiness wait a deadline. To guard against a stale volume, inspect the `postgres` annotations on the test builder and fail before starting if you find a named mount or persistent lifetime.
 

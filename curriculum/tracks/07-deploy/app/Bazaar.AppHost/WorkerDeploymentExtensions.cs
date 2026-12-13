@@ -12,8 +12,9 @@ static class WorkerDeploymentExtensions
         settings.SetBasePath(builder.AppHostDirectory)
             .AddJsonFile("worker-deployment.json", optional: true);
 
+        var broker = settings["Broker"] ?? builder.Configuration["Parameters:worker-broker"];
         // An external deployment would supply the worker's broker configuration itself.
-        if (builder.ExecutionContext.IsRunMode || settings["Broker"] != "external")
+        if (builder.ExecutionContext.IsRunMode || broker != "external")
         {
             worker.WithReference(messaging);
         }

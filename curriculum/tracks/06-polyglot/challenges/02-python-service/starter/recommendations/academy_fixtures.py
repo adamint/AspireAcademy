@@ -8,7 +8,10 @@ from fastapi.responses import StreamingResponse
 
 def add_fixture_routes(app: FastAPI):
     app.state.fixture_mode = None
-    if os.getenv("BAZAAR_ACADEMY_RECOMMENDATIONS_FIXTURES") != "true":
+    if (
+        os.getenv("BAZAAR_ENVIRONMENT", "").lower() != "development"
+        or os.getenv("BAZAAR_ACADEMY_RECOMMENDATIONS_FIXTURES") != "true"
+    ):
         return
 
     @app.post("/development/mode/{new_mode}", status_code=204)

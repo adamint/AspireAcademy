@@ -16,4 +16,4 @@ Add `diagnostics` as a second HTTP binding on the same API. Mark it `ExcludeRefe
 
 Add HTTPS to the active web launch profile. `WithExternalHttpEndpoints()` marks existing bindings; it doesn't create one. Leave that setting on `web`, not `api`. See [inner-loop networking](https://aspire.dev/fundamentals/networking-overview/).
 
-From your Bazaar workspace, run `aspire-academy start config-endpoints`. Make the changes and run `aspire-academy check`. What does the check catch if the default reference still advertises `diagnostics`?
+Run `aspire-academy start config-endpoints` and `cd` into the folder it prints. Keep that workspace for the rest of this track. Make the changes and run `aspire-academy check`. What does the check catch if the default reference still advertises `diagnostics`?

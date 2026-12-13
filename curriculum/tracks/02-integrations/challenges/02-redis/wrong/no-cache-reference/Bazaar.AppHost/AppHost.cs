@@ -1,3 +1,5 @@
+using Aspire.Hosting.ApplicationModel;
+
 var builder = DistributedApplication.CreateBuilder(args);
 
 var storeName = builder.AddParameter("store-name");
@@ -9,6 +11,9 @@ var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
     .WithHttpHealthCheck("/health")
     .WithReference(catalogdb)
     .WaitFor(catalogdb)
+    // Supply the DSN without declaring the relationship.
+    .WithEnvironment(context =>
+        context.EnvironmentVariables["ConnectionStrings__cache"] = new ConnectionStringReference(cache.Resource, optional: false))
     .WaitFor(cache);
 
 builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")

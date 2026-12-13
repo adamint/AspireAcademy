@@ -24,9 +24,10 @@ docs:
   - title: Python integration
     url: https://aspire.dev/integrations/frameworks/python/
 wrongFails:
-  hard-wait: [catalog-does-not-wait-on-python]
-  static-recommendations: [api-uses-live-recommendations, unavailable-recommendations]
+  wait-for-start: [catalog-does-not-wait-on-python]
+  static-recommendations: [unavailable-recommendations, api-uses-live-recommendations, invalid-recommendations, slow-recommendations]
   forwards-any-json: [invalid-recommendations]
+  slow-timeout: [slow-recommendations]
 checks:
   - id: recommendations-uvicorn
     name: Recommendations runs on Uvicorn
@@ -53,7 +54,7 @@ checks:
     from: api
     to: recommendations
     present: false
-    hint: Look for an AppHost edge that ties API startup to recommendations readiness.
+    hint: Check for any startup wait on recommendations, even one that only waits for the process to start.
   - id: set-unavailable
     name: Python stops serving recommendations
     type: http
@@ -132,4 +133,5 @@ checks:
     endpoint: http
     path: /recommendations
     status: 503
+    maxSeconds: 3
     hint: The delay occurs after the headers. Make sure the same deadline covers reading the body too.

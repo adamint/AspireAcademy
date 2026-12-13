@@ -111,7 +111,7 @@ checks:
       "/4/price": "43.25"
     hint: Check the list's tag and whether its output-cache store is Redis rather than API memory.
 wrongFails:
-  no-cache-reference: [api-references-cache, api-gets-cache-connection]
+  no-cache-reference: [api-references-cache]
   middleware-only: [list-serves-old-price]
   in-memory-store: [list-refreshes-after-eviction]
   caches-detail: [detail-stays-fresh]

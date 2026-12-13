@@ -21,6 +21,7 @@ docs:
 parameters:
   store-name: Bazaar preview
 wrongFails:
+  fixed-host-ports: [smtp-endpoint, inbox-endpoint]
   plain-container: [mailpit-resource, smtp-connection-string, preview-accepted, preview-captured]
   uses-http-port: [preview-accepted, preview-captured]
   ships-preview: [preview-local-only]
@@ -32,20 +33,22 @@ checks:
     kind: mailPit
     hint: Check the resource type registered by AddMailPit, not just the image it runs.
   - id: smtp-endpoint
-    name: mail has a named SMTP endpoint targeting port 1025
+    name: mail has a named SMTP endpoint targeting port 1025 with an assigned host port
     type: endpoint
     resource: mail
     endpoint: smtp
+    port: 0
     targetPort: 1025
-    hint: Check the name and container port on the SMTP endpoint.
+    hint: Check the SMTP endpoint name and container port. Let Aspire pick the host port.
   - id: inbox-endpoint
-    name: mail has a named HTTP endpoint targeting port 8025
+    name: mail has a named HTTP endpoint targeting port 8025 with an assigned host port
     type: endpoint
     resource: mail
     endpoint: http
     scheme: http
+    port: 0
     targetPort: 8025
-    hint: Check that the inbox endpoint uses HTTP and targets the web listener inside Mailpit.
+    hint: Target Mailpit's web listener over HTTP without setting a fixed host port.
   - id: api-references-mail
     name: api references mail
     type: reference

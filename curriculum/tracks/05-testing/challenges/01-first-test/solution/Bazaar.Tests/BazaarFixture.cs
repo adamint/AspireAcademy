@@ -35,6 +35,7 @@ public sealed class BazaarFixture : IAsyncLifetime
                 throw new InvalidOperationException("Test PostgreSQL must be session-scoped and have no named data volume.");
             }
 
+            builder.Resources.Remove(builder.Resources.Single(resource => resource.Name == "worker"));
             app = await builder.BuildAsync(startup.Token);
             await app.StartAsync(startup.Token);
             await app.ResourceNotifications.WaitForResourceHealthyAsync("web", startup.Token);

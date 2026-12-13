@@ -8,7 +8,7 @@ mode: publish
 task: |
   Add `Aspire.Hosting.Docker` version `17.0.1` and a Docker Compose environment named `compose` to `Bazaar.AppHost`.
   Keep `web` reachable from the host and `api` reachable only from inside the Compose network. Keep the PostgreSQL browser `pgweb` for local runs only.
-  If your existing `worker` still calls `.WithReference(messaging)`, swap that call on `worker` for the provided `.WithDeploymentBroker(messaging)` helper and keep both waits.
+  Keep `.WithDeploymentBroker(messaging)` on `worker` so it can use an externally supplied broker. Leave the worker's waits in place.
 
   Publish to `aspire-output/compose`. Inspect the `web` and `api` service entries and run `aspire-academy check`. Don't start the stack.
 hints:
@@ -20,6 +20,8 @@ docs:
     url: https://aspire.dev/deployment/docker-compose/
   - title: Aspire deployment overview
     url: https://aspire.dev/deployment/overview/
+parameters:
+  worker-broker: external
 checks:
   - id: compose-target
     name: The publish model contains a Docker Compose environment named compose
@@ -62,6 +64,21 @@ checks:
     resource: pgweb
     present: false
     hint: Check which execution mode adds the PostgreSQL browser resource.
+  - id: worker-honors-external-broker
+    name: The worker does not reference the built-in broker when configured for an external broker
+    type: reference
+    from: worker
+    to: messaging
+    present: false
+    hint: Keep WithDeploymentBroker on worker instead of adding a direct reference to messaging.
+  - id: no-managed-worker-broker-connection
+    name: The publish model leaves the external worker broker connection to the deployment
+    type: env
+    resource: worker
+    variable: ConnectionStrings__messaging
+    present: false
+    hint: Check that worker doesn't get an injected messaging connection when configured for an external broker.
 wrongFails:
   no-publish-target: [compose-target]
   api-ingress-and-dev-tool: [api-has-no-external-endpoints, no-pgweb-in-publish-model]
+  unconditional-worker-broker: [worker-honors-external-broker, no-managed-worker-broker-connection]

@@ -68,7 +68,8 @@ checks:
     notContains: "<li>Walnut desk organizer:"
     hint: Check that the storefront loads /products on each request instead of rendering a saved copy of the catalog.
 wrongFails:
-  extra-completion-wait: [web-does-not-wait-for-api-exit]
+  # Waiting for the long-running API to exit also prevents the runtime checks from running.
+  extra-completion-wait: [web-does-not-wait-for-api-exit, web-shows-products, api-renames-product, web-shows-updated-product]
   hardcoded-url: [web-shows-products, web-shows-updated-product]
   no-wait: [web-waits-for-api]
   static-storefront: [web-shows-updated-product]

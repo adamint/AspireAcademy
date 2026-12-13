@@ -1,7 +1,7 @@
 var builder = DistributedApplication.CreateBuilder(args);
 
 var storeName = builder.AddParameter("store-name");
-var paymentsKey = builder.AddParameter("payments-key");
+var paymentsKey = builder.AddParameter("payments-key").AsOptional();
 var postgres = builder.AddPostgres("postgres")
     .WithDataVolume();
 var catalogdb = postgres.AddDatabase("catalogdb");

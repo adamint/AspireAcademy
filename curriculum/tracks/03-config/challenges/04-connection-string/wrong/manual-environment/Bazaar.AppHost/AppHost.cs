@@ -3,8 +3,8 @@ using Aspire.Hosting.ApplicationModel;
 var builder = DistributedApplication.CreateBuilder(args);
 
 var storeName = builder.AddParameter("store-name");
-var paymentsKey = builder.AddParameter("payments-key", secret: true);
-var reportingDsn = builder.AddParameter("reporting-dsn", secret: true);
+var paymentsKey = builder.AddParameter("payments-key", secret: true).AsOptional();
+var reportingDsn = builder.AddParameter("reporting-dsn", secret: true).AsOptional();
 builder.AddConnectionString("reporting", ReferenceExpression.Create($"{reportingDsn}"));
 var postgres = builder.AddPostgres("postgres")
     .WithDataVolume();

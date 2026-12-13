@@ -78,6 +78,13 @@ checks:
     variable: CATALOGDB_PASSWORD
     value: grader-only-db-input
     hint: Inspect the password source behind catalogdb rather than adding a separate credential to the worker.
+  - id: worker-keeps-default-broker
+    name: The worker still gets the built-in broker connection in the default deployment
+    type: env
+    resource: worker
+    variable: ConnectionStrings__messaging
+    value: "{messaging.connectionString}"
+    hint: Keep WithDeploymentBroker on the worker; without an external broker setting, it should use messaging.
 wrongFails:
   run-only-parameters: [store-name-input, storefront-uses-input, database-secret, postgres-uses-input, api-uses-catalog-password, worker-uses-catalog-password]
   divergent-password-inputs: [api-uses-catalog-password, worker-uses-catalog-password]

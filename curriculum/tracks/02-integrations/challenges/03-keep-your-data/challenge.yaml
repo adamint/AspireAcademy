@@ -18,18 +18,20 @@ docs:
     url: https://aspire.dev/integrations/databases/postgres/postgres-host/
 checks:
   - id: postgres-has-data-volume
-    name: PostgreSQL's data directory is backed by a volume
+    name: PostgreSQL's data directory uses a named, writable volume
     type: volume
     resource: postgres
     path: /var/lib/postgresql
     hint: Call WithDataVolume() on the postgres server to mount the right directory for its image.
   - id: cache-has-no-data-volume
-    name: Redis has no data volume
+    name: Redis has no named, writable data volume
     type: volume
     resource: cache
     present: false
     hint: Leave the response cache disposable; only PostgreSQL owns catalog data.
 wrongFails:
+  anonymous-volume: [postgres-has-data-volume]
   no-data-volume: [postgres-has-data-volume]
   postgres-17-mount: [postgres-has-data-volume]
   persists-cache: [cache-has-no-data-volume]
+  read-only-volume: [postgres-has-data-volume]

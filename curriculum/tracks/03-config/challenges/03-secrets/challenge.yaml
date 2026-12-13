@@ -6,12 +6,12 @@ summary: Mark the payment API key as secret and inject it only into Bazaar.Api.
 lesson: 03-secrets
 mode: run
 task: |
-  1. Declare a secret parameter named `payments-key` in the AppHost.
+  1. Declare an optional secret parameter named `payments-key` in the AppHost. Bazaar must start even without a payment key.
   2. Pass it only to `api`, as `Payments__ApiKey`. Don't write a value into the repo, copy it into another resource or log it.
   3. In Development only, map `GET /payments/configured`. Return `{"configured":true}` for a nonblank `Payments:ApiKey`, and `{"configured":false}` otherwise. Don't return the key.
 hints:
   - Treat sensitivity, which process receives the value, and what that process outputs as separate decisions.
-  - Pass the parameter builder directly to `WithEnvironment`. Apply it to `api` only.
+  - Mark the parameter `AsOptional()` and pass its builder directly to `WithEnvironment` on `api` only.
   - Read `Payments:ApiKey` inside the Development-only route and return a boolean property.
 docs:
   - title: External parameters
@@ -24,7 +24,8 @@ wrongFails:
   plain-parameter: [payments-key-is-secret]
   hard-coded-key: [api-references-payment-key]
   also-wired-to-worker: [worker-does-not-reference-payment-key]
-  echoes-key: [payment-status]
+  echoes-key: [payment-status, payment-status-with-blank-key]
+  always-configured: [payment-status-with-blank-key]
 checks:
   - id: payments-key-is-secret
     name: The payment key is a secret parameter
@@ -100,6 +101,21 @@ checks:
     resource: api
     path: /payments/configured
     json:
-      /configured: "true"
-    notContains: grader-payment-placeholder
+      "": '{"configured":true}'
     hint: Return the result of the presence check, not the setting.
+  - id: payment-fixture-clears-key
+    name: The fixture replaces the payment key with whitespace
+    type: http
+    resource: api
+    path: /development/payments/blank-key
+    method: POST
+    status: 204
+    hint: Leave AcademyFixtures.cs in place and wire in the supplied payment key.
+  - id: payment-status-with-blank-key
+    name: A blank payment key counts as unconfigured
+    type: http
+    resource: api
+    path: /payments/configured
+    json:
+      "": '{"configured":false}'
+    hint: Read the setting in the handler and treat whitespace as missing.

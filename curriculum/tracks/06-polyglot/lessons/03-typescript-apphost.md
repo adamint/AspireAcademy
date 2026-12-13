@@ -1,29 +1,23 @@
 ---
-title: Compare a TypeScript AppHost
+title: Fix a missing TypeScript AppHost method
 order: 3
 ---
 
-What has to stay the same if you move the recommendations wiring to `apphost.mts`?
-
-```csharp
-var recommendations = builder.AddUvicornApp("recommendations", "../recommendations", "main:app")
-    .WithPip();
-var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
-    .WithReference(recommendations);
-```
+You copy the storefront registration into `Bazaar.TypeScript/apphost.mts`, but TypeScript says `addViteApp` doesn't exist. `Bazaar.AppHost.csproj` already references `Aspire.Hosting.JavaScript`. Why doesn't that help?
 
 ```typescript
 import { createBuilder } from './.aspire/modules/aspire.mjs';
 
 const builder = await createBuilder();
-const recommendations = await builder
-  .addUvicornApp('recommendations', '../recommendations', 'main:app')
-  .withPip();
-await builder
-  .addDotnetProject('api', '../Bazaar.Api/Bazaar.Api.csproj')
-  .withReference(recommendations);
+await builder.addViteApp('storefront', '../Bazaar.Storefront');
 ```
 
-These are excerpts, not replacement AppHosts. Aspire generates the TypeScript SDK from the integrations in `aspire.config.json`; don't edit `.aspire/modules/`. The [TypeScript AppHost](https://aspire.dev/app-host/typescript-apphost/#supported-nodejs-engine) supports Node.js 20.19+ on the 20.x line, 22.13+ on 22.x, or 24 and newer. That's separate from what the Vite package requires.
+Each AppHost has its own integrations. For TypeScript, put `"Aspire.Hosting.JavaScript": "17.0.1"` in the `packages` section of `Bazaar.TypeScript/aspire.config.json`. Aspire generates `.aspire/modules/aspire.mts` from that file; don't patch the generated SDK.
 
-No migration is required; `aspire-academy check` still uses the C# AppHost. Read the two excerpts as graphs. Which edge injects the Python address? Which edge would you leave out so the catalog can start without Python?
+If you have both AppHosts, regenerate the SDK for the TypeScript one explicitly:
+
+```bash
+aspire restore --apphost Bazaar.TypeScript/apphost.mts
+```
+
+Look for `addViteApp` in the generated SDK. If it's still missing, which AppHost's package list did you change, and which AppHost did you restore? You don't need to scaffold a second AppHost for this exercise; compare the inputs in the [TypeScript AppHost docs](https://aspire.dev/app-host/typescript-apphost/#add-and-restore-integrations). The challenges still use the C# AppHost.

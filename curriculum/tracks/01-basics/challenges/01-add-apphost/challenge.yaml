@@ -19,16 +19,18 @@ docs:
     url: https://aspire.dev/reference/cli/commands/aspire-init/
 checks:
   - id: api-resource
-    name: The API is a project resource named "api"
+    name: api runs Bazaar.Api
     type: resource
     resource: api
     kind: project
+    project: Bazaar.Api/Bazaar.Api.csproj
     hint: Check the resource name and project registration for Bazaar.Api in AppHost.cs.
   - id: web-resource
-    name: The web app is a project resource named "web"
+    name: web runs Bazaar.Web
     type: resource
     resource: web
     kind: project
+    project: Bazaar.Web/Bazaar.Web.csproj
     hint: Check the resource name and project registration for Bazaar.Web in AppHost.cs.
   - id: web-external
     name: The web app has an external HTTP endpoint
@@ -53,3 +55,4 @@ checks:
 wrongFails:
   wrong-resource-name: [api-resource, api-http, api-not-external]
   exposes-api: [api-not-external]
+  swapped-projects: [api-resource, web-resource]

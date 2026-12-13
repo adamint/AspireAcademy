@@ -6,9 +6,9 @@ summary: Reference a reporting database managed outside Bazaar while leaving the
 lesson: 04-connection-string
 mode: run
 task: |
-  1. Declare a secret parameter named `reporting-dsn` for an existing PostgreSQL connection string.
+  1. Declare an optional secret parameter named `reporting-dsn` for an existing PostgreSQL connection string. Leave `payments-key` optional too.
   2. Model `reporting` with the expression overload of `AddConnectionString`, using the parameter as the whole connection string.
-  3. Reference `reporting` from `api`. Keep the existing `catalogdb` reference. Don't start a new database or add a wait for `reporting`.
+  3. Add an optional reference to `reporting` from `api`. Keep the existing `catalogdb` reference. Don't start a new database or add a wait for `reporting`.
   4. In Development only, map `GET /reporting/database`. Read `GetConnectionString("reporting")` on each request and query `current_database()`. Return the result as `{"database":"..."}`.
   5. Return a generic 503 titled `Reporting database unavailable.` if the DSN is missing or invalid or opening or querying the database fails. Don't include the DSN or exception details in the response. The catalog must stay available.
 hints:
@@ -21,11 +21,11 @@ docs:
   - title: AddConnectionString expression overload
     url: https://aspire.dev/reference/api/csharp/aspire.hosting/connectionstringbuilderextensions/methods/#addconnectionstring
 parameters:
-  payments-key: grader-payment-placeholder
+  payments-key: ""
   reporting-dsn: Host=127.0.0.1;Port=1;Database=aa_reporting_unavailable;Username=fixture;Timeout=2
 wrongFails:
   manual-environment: [api-references-reporting, api-gets-reporting-connection-string]
-  points-reporting-at-catalog: [reporting-references-dsn, reporting-unavailable]
+  points-reporting-at-catalog: [reporting-references-dsn, reporting-unavailable, reporting-fixture-selects-first-database, reporting-uses-first-database, reporting-fixture-selects-second-database, reporting-uses-second-database]
   canned-db-name: [reporting-uses-second-database]
 checks:
   - id: reporting-is-connection-string
@@ -92,6 +92,14 @@ checks:
       /id: "5"
       /name: Cast iron skillet
     hint: Keep catalog queries on the catalog data source, regardless of reporting configuration.
+  - id: payment-key-is-not-required
+    name: Bazaar starts without a payment key
+    type: http
+    resource: api
+    path: /payments/configured
+    json:
+      "": '{"configured":false}'
+    hint: The grader clears the payment key. Keep the payments parameter optional and don't set a fallback credential.
   - id: reporting-fixture-selects-first-database
     name: The fixture points the reporting DSN at a working database
     type: http

@@ -3,8 +3,8 @@ using Aspire.Hosting.ApplicationModel;
 var builder = DistributedApplication.CreateBuilder(args);
 
 var storeName = builder.AddParameter("store-name");
-var paymentsKey = builder.AddParameter("payments-key", secret: true);
-var reportingDsn = builder.AddParameter("reporting-dsn", secret: true);
+var paymentsKey = builder.AddParameter("payments-key", secret: true).AsOptional();
+var reportingDsn = builder.AddParameter("reporting-dsn", secret: true).AsOptional();
 var postgres = builder.AddPostgres("postgres")
     .WithDataVolume();
 var catalogdb = postgres.AddDatabase("catalogdb");
@@ -26,7 +26,7 @@ var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
     .WithReference(messaging)
     .WaitFor(messaging)
     .WithReference(shipping)
-    .WithReference(reporting)
+    .WithReference(reporting, optional: true)
     .WithEnvironment("Payments__ApiKey", paymentsKey);
 
 builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
