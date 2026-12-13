@@ -62,7 +62,7 @@ const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspi
       <Code lang="json" code={vscode} />
     </TabItem>
     <TabItem label="Claude Code">
-      <Code lang="bash" code="claude mcp add aspire-academy -- aspire-academy mcp" />
+      <Code lang="bash" code="claude mcp add --scope user aspire-academy -- aspire-academy mcp" />
     </TabItem>
     <TabItem label="Cursor">
       <p><code>~/.cursor/mcp.json</code> or <code>.cursor/mcp.json</code>.</p>
@@ -71,6 +71,6 @@ const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspi
   </Tabs>
   <p>
     Then ask it something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar". Ask it to nudge you rather than
-    hand you the answer. If it can't find <code>aspire-academy</code>, use the full path, <code>~/.dotnet/tools/aspire-academy</code>.
+    hand you the answer. If it can't find <code>aspire-academy</code>, put the absolute path from <code>which aspire-academy</code> (<code>where</code> on Windows) in <code>command</code>.
   </p>
 </StarlightPage>

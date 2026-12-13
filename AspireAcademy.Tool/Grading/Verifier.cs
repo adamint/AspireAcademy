@@ -10,12 +10,13 @@ public static partial class Verifier
     public sealed record Outcome(string Challenge, string Variant, bool ExpectedPass, GradeReport Report, IReadOnlyList<string>? MustFail = null)
     {
         // A wrong solution has to build and then fail a real challenge check, otherwise it isn't testing anything.
-        // With wrongFails in challenge.yaml, it has to fail exactly those checks.
+        // With wrongFails in challenge.yaml, it has to fail exactly those checks and pass every other one, so an app that
+        // didn't start (which fails every runtime check) can't stand in for the bug the wrong solution was written for.
         public bool Ok => ExpectedPass
             ? Report.Passed
             : !Report.Passed && Report.Results.Any(r => r.Id == "builds" && r.Passed)
                 && (MustFail is { Count: > 0 }
-                    ? MustFail.All(id => Report.Results.Any(r => r.Id == id && !r.Passed))
+                    ? Report.Results.Where(r => !r.Passed).Select(r => r.Id).ToHashSet().SetEquals(MustFail)
                     : Report.Results.Any(r => r.Id is not ("apphost" or "builds" or "loads") && !r.Passed));
     }
 

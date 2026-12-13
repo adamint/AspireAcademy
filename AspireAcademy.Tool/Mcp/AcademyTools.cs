@@ -13,14 +13,12 @@ public sealed class AcademyTools(Academy academy)
     [McpServerTool(Name = "list_challenges", ReadOnly = true), Description("Lists Aspire Academy tracks and challenges, with what the learner has passed.")]
     public string ListChallenges() => academy.List();
 
-    [McpServerTool(Name = "start_challenge", Destructive = false), Description("Starts a challenge. With no workspace yet, creates one with the starter code in `directory`. In an existing workspace, switches it to the challenge and only adds missing files; the learner's code is kept.")]
+    [McpServerTool(Name = "start_challenge", Destructive = true), Description("Starts a challenge. With no workspace, or with `directory` set to a new folder, creates a workspace with the starter code. In the learner's current workspace, switches it to the challenge: it adds the files the challenge provides and replaces files the learner hasn't changed, but never their own code. A challenge in another track gets its own folder next to the current one. `reset: true` replaces the workspace with the starter code.")]
     public string StartChallenge(
         [Description("Challenge id from list_challenges, for example basics-add-apphost.")] string id,
-        [Description("Absolute path for a new workspace. Ignored when the learner already has one. Defaults to ./bazaar under the server's working directory.")] string? directory = null)
-    {
-        var (_, message) = academy.Start(id, academy.Workspace is null ? directory : null, reset: false);
-        return message;
-    }
+        [Description("Absolute path of the workspace to create or switch. Omit to use the learner's current workspace, or ./bazaar under the server's working directory.")] string? directory = null,
+        [Description("Replace the workspace's files with the challenge's starter code. Only when the learner asks for it.")] bool reset = false) =>
+        academy.Start(id, directory, reset).Message;
 
     [McpServerTool(Name = "get_current_task", ReadOnly = true), Description("Gets the learner's current challenge: the task, the checks it must pass, and the lesson text. Read this before helping.")]
     public string GetCurrentTask() =>
@@ -33,7 +31,8 @@ public sealed class AcademyTools(Academy academy)
     [McpServerTool(Name = "run_check"), Description("Builds the learner's AppHost and grades it against the current challenge's checks. Takes 10-90 seconds. Returns each check as pass or fail with a hint.")]
     public async Task<string> RunCheck(IProgress<ProgressNotificationValue> progress, CancellationToken cancellationToken)
     {
-        if (academy.CurrentChallenge is not { } c || academy.Workspace is not { } ws)
+        // Resolve the workspace once, so the challenge and the folder can't come from two different places.
+        if (academy.Workspace is not { } ws || (ws.ChallengeId is { } id ? academy.Catalog.FindChallenge(id) : null) is not { } c)
         {
             return NoChallenge;
         }

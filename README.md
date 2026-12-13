@@ -54,7 +54,7 @@ The server finds your workspace from the folder your client starts it in, or els
 **Claude Code** (not tested yet):
 
 ```bash
-claude mcp add aspire-academy -- aspire-academy mcp
+claude mcp add --scope user aspire-academy -- aspire-academy mcp
 ```
 
 **Cursor** (not tested yet): `~/.cursor/mcp.json` or `.cursor/mcp.json`.
@@ -67,7 +67,7 @@ claude mcp add aspire-academy -- aspire-academy mcp
 }
 ```
 
-Then ask something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar and give me a hint when I'm stuck". If your client says it can't find `aspire-academy`, use the full path, `~/.dotnet/tools/aspire-academy` (`%USERPROFILE%\.dotnet\tools\aspire-academy.exe` on Windows).
+Then ask something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar and give me a hint when I'm stuck". If your client says it can't find `aspire-academy`, put the absolute path from `which aspire-academy` (`where aspire-academy` on Windows) in `command`. Clients don't expand `~`.
 
 Progress is saved on your machine. To earn XP and show up on the leaderboard, sign in with GitHub:
 

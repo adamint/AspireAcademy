@@ -109,8 +109,13 @@ public static class CheckRunner
         {
             request.Content = new StringContent(check.Body, System.Text.Encoding.UTF8, "application/json");
         }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         using var response = await client.SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
+        if (check.MaxSeconds is { } max && clock.Elapsed.TotalSeconds > max)
+        {
+            return $"{label} took {clock.Elapsed.TotalSeconds:0.0}s, expected at most {max:0.#}s.";
+        }
         var expected = check.Status ?? 200;
         if ((int)response.StatusCode != expected)
         {
@@ -154,14 +159,31 @@ public static class CheckRunner
                 {
                     return $"{label}: the response has nothing at {pointer}.";
                 }
-                var actual = found.ValueKind == JsonValueKind.String ? found.GetString() : found.GetRawText();
-                if (actual != want)
+                if (!JsonMatches(found, want))
                 {
-                    return $"{label}: {pointer} is {(found.ValueKind == JsonValueKind.String ? $"\"{actual}\"" : actual)}, expected {want}.";
+                    return $"{label}: {pointer} is {found.GetRawText()}, expected {want}.";
                 }
             }
         }
         return null;
+    }
+
+    // A string matches its text exactly. Anything else is compared as JSON, so [5, 1] matches [5,1] and 12.50 matches 12.5,
+    // but the string "12.5" never matches the number 12.5.
+    public static bool JsonMatches(JsonElement found, string want)
+    {
+        if (found.ValueKind == JsonValueKind.String)
+        {
+            return found.GetString() == want;
+        }
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(found.GetRawText()), System.Text.Json.Nodes.JsonNode.Parse(want));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     // RFC 6901 JSON Pointer, enough for "/0/price" and "/items/2/name".
@@ -202,13 +224,33 @@ public static class CheckRunner
             }
 
             using var client = app.CreateHttpClient(check.Resource!, check.Endpoint);
-            var deadline = DateTime.UtcNow.AddSeconds(check.Within ?? 0);
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var window = TimeSpan.FromSeconds(check.Within ?? 0);
             while (true)
             {
-                var failure = await RequestAsync(client, check, ct);
-                if (failure is null || DateTime.UtcNow >= deadline)
+                // One request never runs past the polling window (or 30 seconds when the check doesn't poll).
+                var remaining = window - clock.Elapsed;
+                using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                requestCts.CancelAfter(remaining > TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(30));
+                string? failure;
+                try
                 {
-                    return Assertions.Result(check, failure is null || check.Within is null ? failure : $"{failure} (retried for {check.Within}s)");
+                    failure = await RequestAsync(client, check, requestCts.Token);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+                {
+                    failure = ex is HttpRequestException
+                        ? $"{check.Method ?? "GET"} {check.Path ?? "/"} on '{check.Resource}' failed: {ex.Message}"
+                        : $"{check.Method ?? "GET"} {check.Path ?? "/"} on '{check.Resource}' didn't answer in time.";
+                }
+                if (failure is null)
+                {
+                    return Assertions.Result(check, null);
+                }
+                if (check.Within is null || clock.Elapsed >= window)
+                {
+                    return Assertions.Result(check, check.Within is null ? failure : $"{failure} (retried for {check.Within}s)");
                 }
                 await Task.Delay(500, ct);
             }

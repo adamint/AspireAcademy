@@ -35,8 +35,38 @@ public sealed class LocalProgress
         }
     }
 
-    // The CLI and the MCP server can run at once, so a reader must never see a half-written file.
-    public void Save() => WriteAtomically(FilePath, JsonSerializer.Serialize(this, JsonOptions), ownerOnly: false);
+    // The CLI and the MCP server can run at once. Every change goes through here: it holds a lock file while it loads,
+    // changes and saves, so one process can't save an older copy over another's update.
+    public static T Update<T>(Func<LocalProgress, T> change)
+    {
+        Directory.CreateDirectory(HomeDirectory);
+        using var gate = AcquireLock(Path.Combine(HomeDirectory, "progress.lock"));
+        var progress = Load();
+        var result = change(progress);
+        progress.Save();
+        return result;
+    }
+
+    public static void Update(Action<LocalProgress> change) => Update(p => { change(p); return 0; });
+
+    static FileStream AcquireLock(string path)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    // A reader must never see a half-written file.
+    void Save() => WriteAtomically(FilePath, JsonSerializer.Serialize(this, JsonOptions), ownerOnly: false);
 
     internal static void WriteAtomically(string path, string contents, bool ownerOnly)
     {

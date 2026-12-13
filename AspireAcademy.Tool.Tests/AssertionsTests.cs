@@ -112,6 +112,84 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task NotWaitingRulesOutEveryKindOfWait()
+    {
+        var results = await Evaluate(b =>
+        {
+            var cache = b.AddRedis("cache");
+            var db = b.AddRedis("db");
+            b.AddContainer("web", "nginx").WaitForCompletion(cache).WaitForStart(db);
+        },
+            new CheckSpec { Id = "cache", Type = "waitsFor", From = "web", To = "cache", Present = false },
+            new CheckSpec { Id = "db", Type = "waitsFor", From = "web", To = "db", Present = false },
+            new CheckSpec { Id = "completion", Type = "waitsFor", From = "web", To = "cache", Kind = "completion" });
+
+        Assert.Contains("WaitForCompletion", results.Single(r => r.Id == "cache").Message);
+        Assert.Contains("WaitForStart", results.Single(r => r.Id == "db").Message);
+        Assert.True(results.Single(r => r.Id == "completion").Passed);
+    }
+
+    [Fact]
+    public async Task VolumesHaveToBeNamedAndWritable()
+    {
+        var results = await Evaluate(b =>
+        {
+            b.AddContainer("named", "postgres").WithVolume("data", "/var/lib/postgresql");
+            b.AddContainer("anonymous", "postgres").WithVolume("/var/lib/postgresql");
+            b.AddContainer("readonly", "postgres").WithVolume("data", "/var/lib/postgresql", isReadOnly: true);
+        },
+            new CheckSpec { Id = "named", Type = "volume", Resource = "named", Path = "/var/lib/postgresql" },
+            new CheckSpec { Id = "anonymous", Type = "volume", Resource = "anonymous", Path = "/var/lib/postgresql" },
+            new CheckSpec { Id = "readonly", Type = "volume", Resource = "readonly", Path = "/var/lib/postgresql" });
+
+        Assert.True(results.Single(r => r.Id == "named").Passed);
+        Assert.Contains("has no name", results.Single(r => r.Id == "anonymous").Message);
+        Assert.Contains("read-only", results.Single(r => r.Id == "readonly").Message);
+    }
+
+    [Fact]
+    public async Task EndpointPortZeroMeansNoFixedPort()
+    {
+        var results = await Evaluate(b =>
+        {
+            b.AddContainer("dynamic", "nginx").WithHttpEndpoint(targetPort: 80);
+            b.AddContainer("fixed", "nginx").WithHttpEndpoint(port: 8025, targetPort: 80);
+        },
+            new CheckSpec { Id = "dynamic", Type = "endpoint", Resource = "dynamic", Scheme = "http", Port = 0 },
+            new CheckSpec { Id = "fixed", Type = "endpoint", Resource = "fixed", Scheme = "http", Port = 0 });
+
+        Assert.True(results.Single(r => r.Id == "dynamic").Passed);
+        Assert.False(results.Single(r => r.Id == "fixed").Passed);
+    }
+
+    [Theory]
+    [InlineData("[5, 1]", "[5,1]", true)]
+    [InlineData("12.50", "12.5", true)]
+    [InlineData("\"12.5\"", "12.5", true)]
+    [InlineData("12.5", "\"12.5\"", false)]
+    [InlineData("\"[5,1]\"", "[5, 1]", false)]
+    [InlineData("{\"a\":1,\"b\":2}", "{\"b\":2,\"a\":1}", true)]
+    public void JsonValuesCompareAsJson(string found, string want, bool matches)
+    {
+        // A JSON string matches the expected text exactly; anything else is compared as JSON.
+        Assert.Equal(matches, CheckRunner.JsonMatches(System.Text.Json.JsonDocument.Parse(found).RootElement, want));
+    }
+
+    [Fact]
+    public async Task SlowResponsesFailMaxSeconds()
+    {
+        using var client = new HttpClient(new Stub(async _ =>
+        {
+            await Task.Delay(300);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        })) { BaseAddress = new Uri("http://api") };
+
+        Assert.Null(await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/q", Status = 503, MaxSeconds = 2 }, default));
+        Assert.Contains("expected at most 0.1s",
+            await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/q", Status = 503, MaxSeconds = 0.1 }, default));
+    }
+
+    [Fact]
     public async Task WaitingForCompletionIsNotWaitingForReady()
     {
         var results = await Evaluate(b =>

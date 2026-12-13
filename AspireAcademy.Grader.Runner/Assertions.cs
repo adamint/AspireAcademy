@@ -42,9 +42,15 @@ public static class Assertions
         {
             return $"No resource named '{check.From ?? check.Resource}'. Found: {Names(model)}.";
         }
+        // "Doesn't wait" means no wait of any kind unless the check names one: WaitForCompletion and WaitForStart block startup too.
+        if (check.Type == CheckTypes.WaitsFor && check.Kind is null)
+        {
+            var waits = Find(model, check.From)!.Annotations.OfType<WaitAnnotation>().Where(a => Matches(a.Resource, check.To)).ToList();
+            return waits.Count == 0 ? null : $"'{check.From}' waits for '{check.To}' ({string.Join(", ", waits.Select(w => w.WaitType switch { WaitType.WaitUntilHealthy => "WaitFor", WaitType.WaitForCompletion => "WaitForCompletion", WaitType.WaitUntilStarted => "WaitForStart", var other => other.ToString() }))}), so it can't start without it.";
+        }
         var positive = await EvaluateAsync(new CheckSpec
         {
-            Id = check.Id, Name = check.Name, Type = check.Type, Resource = check.Resource, Kind = check.Kind, From = check.From, To = check.To,
+            Id = check.Id, Name = check.Name, Type = check.Type, Resource = check.Resource, Kind = check.Kind, Project = check.Project, From = check.From, To = check.To,
             Scheme = check.Scheme, External = check.External, Port = check.Port, TargetPort = check.TargetPort, Variable = check.Variable,
             Value = check.Value, Contains = check.Contains, Secret = check.Secret, Path = check.Path, Endpoint = check.Endpoint,
         }, model, executionContext);
@@ -65,6 +71,17 @@ public static class Assertions
         {
             return $"'{c.Resource}' is a {resource.GetType().Name}, expected a {c.Kind} resource.";
         }
+        if (c.Project is not null)
+        {
+            var path = resource.Annotations.OfType<IProjectMetadata>().FirstOrDefault()?.ProjectPath;
+            var expected = c.Project.Replace('\\', '/');
+            if (path is null || !path.Replace('\\', '/').EndsWith("/" + expected, StringComparison.OrdinalIgnoreCase))
+            {
+                return path is null
+                    ? $"'{c.Resource}' isn't a project resource, expected it to run {c.Project}."
+                    : $"'{c.Resource}' runs {Path.GetFileName(path)}, expected {c.Project}.";
+            }
+        }
         return null;
     }
 
@@ -82,6 +99,15 @@ public static class Assertions
         if (c.Path is not null && !volumes.Any(v => v.Target == c.Path))
         {
             return $"'{c.Resource}' has volumes at {string.Join(", ", volumes.Select(v => v.Target))}, expected one at {c.Path}.";
+        }
+        var target = volumes.Where(v => c.Path is null || v.Target == c.Path).ToList();
+        if (!target.Any(v => !string.IsNullOrEmpty(v.Source)))
+        {
+            return $"The volume at {target[0].Target} on '{c.Resource}' has no name, so a recreated container gets a new, empty one. Give it a name.";
+        }
+        if (!target.Any(v => !string.IsNullOrEmpty(v.Source) && !v.IsReadOnly))
+        {
+            return $"The volume at {target[0].Target} on '{c.Resource}' is read-only, so the database can't write to it.";
         }
         return null;
     }
@@ -150,7 +176,8 @@ public static class Assertions
             (c.Endpoint is null || string.Equals(e.Name, c.Endpoint, StringComparison.OrdinalIgnoreCase)) &&
             (c.Scheme is null || string.Equals(e.UriScheme, c.Scheme, StringComparison.OrdinalIgnoreCase)) &&
             (c.External is null || e.IsExternal == c.External) &&
-            (c.Port is null || e.Port == c.Port) &&
+            // port: 0 means "no fixed port": Aspire picks one, so parallel runs and tests don't collide.
+            (c.Port is null || (c.Port == 0 ? e.Port is null : e.Port == c.Port)) &&
             (c.TargetPort is null || e.TargetPort == c.TargetPort));
         if (match is not null)
         {

@@ -53,28 +53,25 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
 
         var workspace = directory is null ? Workspace : LearnerWorkspace.At(Path.GetFullPath(directory, workingDirectory));
+        if (workspace is not null && !reset
+            && catalog.FindChallenge(workspace.ChallengeId ?? "")?.Track is { } currentTrack && currentTrack != challenge.Track)
+        {
+            // Each track starts from its own reference app (tracks 3-8 all branch off where track 2 ends), so a new
+            // track gets its own folder next to this one. Your code from the last track stays where it is.
+            if (directory is not null)
+            {
+                return (false, $"{workspace.Root} is a workspace for the {currentTrack.Title} track. Pick a new folder for '{challenge.Id}'.");
+            }
+            var sibling = Path.Combine(Path.GetDirectoryName(workspace.Root)!, $"{LearnerWorkspace.DefaultFolder}-{challenge.Track.Id}");
+            if (LearnerWorkspace.At(sibling) is { } existing)
+            {
+                return Switch(existing, challenge, $"This challenge is in another track, so it uses {sibling}.\ncd {Path.GetRelativePath(workingDirectory, sibling)}\n");
+            }
+            return Create(sibling, challenge, existingWorkspace: false, note: $"This challenge starts a new track, so it gets its own folder. Your {currentTrack.Title} code stays in {workspace.Root}.\n");
+        }
         if (workspace is not null && !reset)
         {
-            var newTrack = catalog.FindChallenge(workspace.ChallengeId ?? "")?.Track != challenge.Track;
-            workspace.ChallengeId = challenge.Id;
-            workspace.Save();
-            RememberWorkspace(workspace.Root);
-            var (added, differing) = Materializer.AddProvidedFiles(challenge, workspace.Root, newTrack);
-            var provided = new StringBuilder();
-            if (added.Count > 0)
-            {
-                provided.AppendLine($"Added files this challenge provides: {string.Join(", ", added)}.");
-            }
-            if (differing.Count > 0)
-            {
-                provided.AppendLine($"This challenge also provides versions of files you've changed, so they were left alone: {string.Join(", ", differing)}. Compare them with --reset in another folder if something's missing.");
-            }
-            return (true, $"""
-                Switched {workspace.Root} to '{challenge.Id}'. Your code is unchanged.
-                {provided}To start from this challenge's starter code instead, run: aspire-academy start {challenge.Id} --reset
-
-                {Task(challenge)}
-                """);
+            return Switch(workspace, challenge, "");
         }
 
         var root = workspace?.Root ?? Path.GetFullPath(directory ?? LearnerWorkspace.DefaultFolder, workingDirectory);
@@ -82,7 +79,40 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         {
             return (false, $"{root} already exists and isn't an Aspire Academy workspace. Pass --dir to pick another folder.");
         }
-        if (workspace is not null)
+        return Create(root, challenge, existingWorkspace: workspace is not null, note: "");
+    }
+
+    (bool Ok, string Message) Switch(LearnerWorkspace workspace, Challenge challenge, string note)
+    {
+        // Copy first, then record the switch, so a failed copy leaves the workspace on the challenge it was on.
+        var (added, differing) = Materializer.AddProvidedFiles(challenge, workspace.Root);
+        workspace.ChallengeId = challenge.Id;
+        workspace.Save();
+        RememberWorkspace(workspace.Root);
+        var provided = new StringBuilder();
+        if (added.Count > 0)
+        {
+            provided.AppendLine($"Added or updated files this challenge provides: {string.Join(", ", added)}.");
+        }
+        if (differing.Count > 0)
+        {
+            provided.AppendLine($"This challenge also provides versions of files you've changed, so they were left alone: {string.Join(", ", differing)}.");
+        }
+        return (true, $"""
+            {note}Switched {workspace.Root} to '{challenge.Id}'. Your own code is kept.
+            {provided}To start from this challenge's starter code instead, run: aspire-academy start {challenge.Id} --reset
+
+            {Task(challenge)}
+            """);
+    }
+
+    (bool Ok, string Message) Create(string root, Challenge challenge, bool existingWorkspace, string note)
+    {
+        if (!existingWorkspace && Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
+        {
+            return (false, $"{root} already exists and isn't an Aspire Academy workspace. Pass --dir to pick another folder.");
+        }
+        if (existingWorkspace)
         {
             Materializer.Clear(root);
         }
@@ -90,18 +120,15 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         new LearnerWorkspace { Root = root, ChallengeId = challenge.Id }.Save();
         RememberWorkspace(root);
         return (true, $"""
-            Created {root} with the starter for '{challenge.Id}'.
+            {note}Created {root} with the starter for '{challenge.Id}'.
             cd {Path.GetRelativePath(workingDirectory, root)}
 
             {Task(challenge)}
             """);
     }
-
     static void RememberWorkspace(string root)
     {
-        var progress = LocalProgress.Load();
-        progress.LastWorkspace = root;
-        progress.Save();
+        LocalProgress.Update(p => p.LastWorkspace = root);
     }
 
     public string Task(Challenge challenge)
@@ -137,17 +164,9 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         {
             return "This challenge has no hints.";
         }
-        var progress = LocalProgress.Load();
-        int shown;
-        if (number is { } n)
-        {
-            shown = Math.Clamp(n, 1, challenge.Hints.Count);
-        }
-        else
-        {
-            shown = progress.RevealNextHint(challenge.Id, challenge.Hints.Count);
-            progress.Save();
-        }
+        var shown = number is { } n
+            ? Math.Clamp(n, 1, challenge.Hints.Count)
+            : LocalProgress.Update(p => p.RevealNextHint(challenge.Id, challenge.Hints.Count));
         var text = new StringBuilder();
         for (var i = 0; i < shown; i++)
         {
@@ -179,9 +198,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         var report = await ChallengeGrader.GradeAsync(challenge, root, progress, ct);
         if (report.Passed)
         {
-            var local = LocalProgress.Load();
-            local.MarkPassed(challenge.Id);
-            local.Save();
+            LocalProgress.Update(p => p.MarkPassed(challenge.Id));
             report.SyncNote = await SyncAsync(ct);
         }
         return report;
@@ -231,9 +248,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         // Another process (the MCP server, say) may have saved progress while we were on the network, so merge into the latest file.
         if (synced.Count > 0)
         {
-            var latest = LocalProgress.Load();
-            latest.Synced.UnionWith(synced);
-            latest.Save();
+            LocalProgress.Update(p => p.Synced.UnionWith(synced));
         }
 
         var lines = new List<string>();
@@ -256,18 +271,14 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
     public async Task<string> LoginAsync(Credentials credentials, CancellationToken ct = default)
     {
         credentials.Save();
-        var local = LocalProgress.Load();
-        local.Synced.Clear();
-        local.Save();
+        LocalProgress.Update(p => p.Synced.Clear());
         return $"Signed in as {credentials.Login}." + (await SyncAsync(ct) is { } note ? $"\n{note}" : "");
     }
 
     public static string Logout()
     {
         Credentials.Delete();
-        var local = LocalProgress.Load();
-        local.Synced.Clear();
-        local.Save();
+        LocalProgress.Update(p => p.Synced.Clear());
         return "Signed out. Your local progress is kept.";
     }
 

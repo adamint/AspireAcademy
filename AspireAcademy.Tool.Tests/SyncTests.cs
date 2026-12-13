@@ -21,7 +21,7 @@ public class SyncTests : IDisposable
 
     public void Dispose()
     {
-        Environment.SetEnvironmentVariable("ASPIRE_ACADEMY_HOME", null);
+        Environment.SetEnvironmentVariable("ASPIRE_ACADEMY_HOME", TestHome.Path);
         Directory.Delete(home, recursive: true);
     }
 
@@ -44,15 +44,14 @@ public class SyncTests : IDisposable
         }
     }
 
-    static void PassLocally(params string[] ids)
-    {
-        var local = LocalProgress.Load();
-        foreach (var id in ids)
+    static void PassLocally(params string[] ids) =>
+        LocalProgress.Update(local =>
         {
-            local.MarkPassed(id);
-        }
-        local.Save();
-    }
+            foreach (var id in ids)
+            {
+                local.MarkPassed(id);
+            }
+        });
 
     [Fact]
     public async Task SignedOutSyncSendsNothing()

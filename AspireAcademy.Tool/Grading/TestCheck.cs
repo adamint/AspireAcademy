@@ -47,6 +47,10 @@ public static partial class TestCheck
                 CopyTree(mutantDir, copy, skip: new(StringComparer.OrdinalIgnoreCase) { MutantDescriptionFile });
                 var run = await ChallengeGrader.RunDotnetAsync(copy, ["test", Path.Combine(copy, check.Path ?? ""), "-nologo"], Timeout, ct);
                 var (mutantFailed, _) = ParseSummary(run.Output);
+                if (run.ExitCode == -1)
+                {
+                    return Result(check, $"Your tests timed out against a broken copy of the app ({mutant}), so the grader couldn't tell whether they catch it. Run `dotnet test {check.Path}` and make sure it finishes in a few minutes.");
+                }
                 if (mutantFailed == 0)
                 {
                     var what = File.Exists(Path.Combine(mutantDir, MutantDescriptionFile))

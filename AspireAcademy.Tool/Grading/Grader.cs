@@ -206,14 +206,14 @@ public static partial class ChallengeGrader
         var dir = CheckDirectory(appHost);
         Directory.CreateDirectory(dir);
         var waited = false;
-        var deadline = DateTimeOffset.UtcNow + BuildTimeout + RunTimeout + TestCheck.Timeout;
+        // The OS releases the lock if the other check's process dies, so waiting until cancelled can't hang forever.
         while (true)
         {
             try
             {
                 return new FileStream(Path.Combine(dir, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException) when (DateTimeOffset.UtcNow < deadline)
+            catch (IOException)
             {
                 if (!waited)
                 {

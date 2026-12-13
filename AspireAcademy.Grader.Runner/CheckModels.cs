@@ -31,6 +31,9 @@ public sealed class CheckSpec
     // false turns a model check around: the thing it describes must not exist. The resource it's on still must.
     public bool? Present { get; set; }
 
+    // resource: the project it runs, relative to the workspace (Bazaar.Api/Bazaar.Api.csproj).
+    public string? Project { get; set; }
+
     // http: request method and JSON body. Runtime checks run in order against one app, so a POST can set up the next GET.
     public string? Method { get; set; }
     public string? Body { get; set; }
@@ -41,6 +44,8 @@ public sealed class CheckSpec
     public string? NotContains { get; set; }
     // http: keep retrying for up to this many seconds, for state that changes in the background (a worker, a cache expiry).
     public int? Within { get; set; }
+    // http: the response, body included, has to arrive within this many seconds.
+    public double? MaxSeconds { get; set; }
 
     // tests: names of folders under the challenge's mutants/. Each one breaks the app, and the learner's tests have to fail on it.
     public List<string>? Mutants { get; set; }

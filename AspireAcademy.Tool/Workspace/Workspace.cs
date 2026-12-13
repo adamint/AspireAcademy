@@ -106,15 +106,12 @@ public static class Materializer
     // ones that are missing. A file the learner has is replaced only when it's still exactly a version we shipped
     // (the track's app, an earlier starter, or an earlier reference solution), so their own code is never overwritten.
     // Differing ones are reported instead.
-    public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root, bool newTrack)
+    public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root)
     {
         List<string> added = [], differing = [];
         var shipped = Layers(challenge, includeOwnSolution: false).Where(d => d != challenge.StarterDirectory).ToList();
-        // Moving into another track also brings in what that track's app and earlier challenges provide (a test project,
-        // say), but never earlier solutions: the learner's own version of those is already in the workspace.
-        IEnumerable<string> sources = newTrack
-            ? [challenge.Track.AppDirectory, .. challenge.Track.Challenges.TakeWhile(c => c != challenge).Select(c => c.StarterDirectory), challenge.StarterDirectory]
-            : [challenge.StarterDirectory];
+        // Only within a track: a new track starts in its own workspace (see Academy.Start).
+        string[] sources = [challenge.StarterDirectory];
         foreach (var directory in sources.Where(Directory.Exists))
         {
             foreach (var source in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))

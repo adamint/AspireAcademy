@@ -7,6 +7,15 @@ using tool::AspireAcademy.Tool.Workspace;
 
 namespace AspireAcademy.Tool.Tests;
 
+// Tests never touch the learner's real ~/.aspire-academy.
+public static class TestHome
+{
+    public static readonly string Path = Directory.CreateTempSubdirectory("aa-test-home-").FullName;
+
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    public static void Init() => Environment.SetEnvironmentVariable("ASPIRE_ACADEMY_HOME", Path);
+}
+
 public static class Repo
 {
     public static string Curriculum
@@ -108,7 +117,7 @@ public class MaterializerTests
         Materializer.Starter(one, workspace);
         File.WriteAllText(Path.Combine(workspace, "Mine.cs"), "learner's own");
         File.WriteAllText(Path.Combine(workspace, "AcademyFixtures.cs"), "edited anyway");
-        var (added, differing) = Materializer.AddProvidedFiles(two, workspace, newTrack: false);
+        var (added, differing) = Materializer.AddProvidedFiles(two, workspace);
 
         Assert.Equal("two", File.ReadAllText(Path.Combine(workspace, "Shared.cs")));
         Assert.Contains("Shared.cs", added);
@@ -160,6 +169,27 @@ public class MaterializerTests
     }
 
     [Fact]
+    public void ANewTrackGetsItsOwnFolder()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var parent = Repo.TempDir();
+        var root = Path.Combine(parent, "bazaar");
+        Assert.True(new Academy(catalog, parent).Start("basics-parameters", "bazaar", reset: false).Ok);
+
+        var (ok, message) = new Academy(catalog, root).Start("config-endpoints", null, reset: false);
+
+        Assert.True(ok, message);
+        var sibling = Path.Combine(parent, "bazaar-config");
+        Assert.Equal("config-endpoints", LearnerWorkspace.At(sibling)!.ChallengeId);
+        Assert.Equal("basics-parameters", LearnerWorkspace.At(root)!.ChallengeId);
+        Assert.Contains("cd ../bazaar-config", message.Replace('\\', '/'));
+
+        // Going back to that track from the old folder reuses the same folder.
+        Assert.Contains($"uses {sibling}", new Academy(catalog, root).Start("config-secrets", null, reset: false).Message);
+        Assert.Equal("config-secrets", LearnerWorkspace.At(sibling)!.ChallengeId);
+    }
+
+    [Fact]
     public void SwitchingAddsProvidedFilesWithoutOverwriting()
     {
         var catalog = Catalog.Load(Repo.Curriculum);
@@ -176,24 +206,6 @@ public class MaterializerTests
         Assert.True(File.Exists(Path.Combine(root, "Bazaar.Worker", "OrderWorker.cs")));
         Assert.EndsWith("<!-- mine -->", File.ReadAllText(apiProject));
         Assert.Contains("Bazaar.Worker", message);
-    }
-
-    [Fact]
-    public void SwitchingTracksAddsTheNewTracksProvidedFiles()
-    {
-        var catalog = Catalog.Load(Repo.Curriculum);
-        var root = Path.Combine(Repo.TempDir(), "bazaar");
-        var commands = catalog.FindChallenge("observability-dashboard-commands")!;
-        Materializer.Solution(commands, root);
-        new LearnerWorkspace { Root = root, ChallengeId = commands.Id }.Save();
-        var appHost = Path.Combine(root, "Bazaar.AppHost", "AppHost.cs");
-        var mine = File.ReadAllText(appHost);
-
-        var (ok, _) = new Academy(catalog, root).Start("testing-first-test", null, reset: false);
-
-        Assert.True(ok);
-        Assert.True(File.Exists(Path.Combine(root, "Bazaar.Tests", "Bazaar.Tests.csproj")));
-        Assert.Equal(mine, File.ReadAllText(appHost));
     }
 
     [Fact]
