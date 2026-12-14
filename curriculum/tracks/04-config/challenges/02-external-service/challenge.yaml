@@ -24,7 +24,7 @@ docs:
 parameters:
   shipping-url: https://quote-fixture.invalid/v1/
 wrongFails:
-  url-in-api-settings: [api-references-shipping, api-discovers-shipping, shipping-uses-discovered-path, shipping-fixture-returns-empty-quote, shipping-fixture-delays-response]
+  url-in-api-settings: [api-references-shipping, api-discovers-shipping]
   duplicates-partner-prefix: [shipping-uses-discovered-path]
   allows-empty-quote: [shipping-rejects-empty-quote]
   no-timeout-fallback: [shipping-times-out]

@@ -88,6 +88,8 @@ Each challenge lives in `curriculum/tracks/<track>/challenges/<id>/`:
 
 Model checks: `resource`, `reference`, `waitsFor`, `endpoint`, `env`, `healthCheck`, `parameter`, `annotation`, `volume`, `command`. Runtime checks: `healthy`, `http`, `invoke`, `trace`, `log`. `tests` runs `dotnet test` in the workspace. Set `mode: publish` to inspect the publish model and, with `artifact` checks, the generated files. Use `mode: deploy` to run a local Docker Compose deployment and grade the deployed services with `http`.
 
+Deploy grading builds and deploys against the same Docker daemon. It uses per-run image names so an older local image can't mask a failed build or be deployed by mistake.
+
 Grade behavior, not the look of the wiring. A check list that a plausible wrong answer passes isn't done. What's available:
 
 - `present: false` on a model check means the thing must not exist (a dev-only resource in publish mode, a wait that shouldn't be there). The resource that owns it still has to exist. A negative `waitsFor` without `kind` rules out every kind of wait.

@@ -292,41 +292,64 @@ public static class Materializer
 
     public static string? InitializeGit(string root)
     {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
             root = WorkspacePaths.ForWrite(root);
             WorkspacePaths.ForWrite(root, ".git");
-            if (!RunGit(root, "init", "--quiet"))
+            if (RunGit(root, budget.Token, "init", "--quiet").ExitCode != 0)
             {
                 return "Couldn't initialize Git. The starter files are ready.";
             }
             Directory.CreateDirectory(WorkspacePaths.ForWrite(root, Path.Combine(".git", "info")));
             var exclude = WorkspacePaths.ForWrite(root, Path.Combine(".git", "info", "exclude"));
             File.AppendAllText(exclude, $"\n/{LearnerWorkspace.MetadataDirectory}/\n");
-            if (!RunGit(root, "add", "--all")
-                || !RunGit(root, "-c", "user.name=Aspire Academy", "-c", "user.email=academy@learnaspire.dev",
-                    "-c", "commit.gpgSign=false", "-c", "core.hooksPath=.aspire-academy/no-hooks",
-                    "commit", "--quiet", "-m", "Add Aspire Academy starter"))
+            if (RunGit(root, budget.Token, "add", "--all").ExitCode != 0)
             {
-                return "Couldn't commit the starter. The files are ready.";
+                return "Couldn't stage the Git starter. The starter files are ready.";
+            }
+
+            var commit = new List<string>();
+            foreach (var (key, fallback) in new[] { ("user.name", "Aspire Academy"), ("user.email", "academy@learnaspire.dev") })
+            {
+                var (exit, value) = RunGit(root, budget.Token, "config", "--get", key);
+                if (exit is not (0 or 1))
+                {
+                    return "Couldn't read the Git configuration. The starter files are ready.";
+                }
+                if (exit == 1 || string.IsNullOrWhiteSpace(value))
+                {
+                    commit.AddRange(["-c", $"{key}={fallback}"]);
+                }
+            }
+            commit.AddRange(["commit", "--quiet", "-m", "Add Aspire Academy starter"]);
+            if (RunGit(root, budget.Token, [.. commit]).ExitCode != 0)
+            {
+                return "Couldn't commit the Git starter. The starter files are ready.";
             }
         }
-        catch (Win32Exception)
+        catch (OperationCanceledException) when (budget.IsCancellationRequested)
         {
-            return null;
+            return "Git setup timed out. The starter files are ready.";
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Win32Exception e) when (e.NativeErrorCode is 2 or 3)
+        {
+            return "Git isn't available. The starter files are ready.";
+        }
+        catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             return "Couldn't set up Git. The starter files are ready.";
         }
         return null;
     }
 
-    static bool RunGit(string root, params string[] arguments)
+    static (int ExitCode, string Output) RunGit(string root, CancellationToken ct, params string[] arguments)
     {
+        ct.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo("git")
         {
             WorkingDirectory = root,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -335,15 +358,44 @@ public static class Materializer
         {
             startInfo.Environment.Remove(name);
         }
-        foreach (var argument in arguments)
+        startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        startInfo.Environment["GCM_INTERACTIVE"] = "never";
+        startInfo.Environment["GIT_EDITOR"] = "true";
+        startInfo.Environment.Remove("GIT_ASKPASS");
+        startInfo.Environment.Remove("SSH_ASKPASS");
+        string[] config =
+        [
+            "-c", "core.editor=true",
+            "-c", "commit.gpgsign=false",
+            "-c", "core.autocrlf=false",
+            "-c", "credential.helper=",
+            "-c", "core.hooksPath=.aspire-academy/no-hooks",
+        ];
+        foreach (var argument in config.Concat(arguments))
         {
             startInfo.ArgumentList.Add(argument);
         }
         using var git = Process.Start(startInfo)!;
-        var output = git.StandardOutput.ReadToEndAsync();
-        var errors = git.StandardError.ReadToEndAsync();
-        git.WaitForExit();
-        Task.WaitAll(output, errors);
-        return git.ExitCode == 0;
+        try
+        {
+            git.StandardInput.Close();
+            var output = git.StandardOutput.ReadToEndAsync(ct);
+            var errors = git.StandardError.ReadToEndAsync(ct);
+            Task.WhenAll(git.WaitForExitAsync(ct), output, errors).WaitAsync(ct).GetAwaiter().GetResult();
+            return (git.ExitCode, output.GetAwaiter().GetResult());
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            try
+            {
+                git.Kill(entireProcessTree: true);
+                git.WaitForExit(250);
+            }
+            catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException)
+            {
+                // Git can exit while the timeout is being handled.
+            }
+            throw;
+        }
     }
 }

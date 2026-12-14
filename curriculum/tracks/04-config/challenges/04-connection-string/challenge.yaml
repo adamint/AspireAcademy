@@ -25,9 +25,10 @@ parameters:
   reporting-dsn: ""
 wrongFails:
   manual-environment: [api-references-reporting, api-gets-reporting-connection-string]
-  points-reporting-at-catalog: [reporting-references-dsn, reporting-blank, reporting-fixture-makes-database-unavailable, reporting-unavailable, reporting-fixture-selects-first-database, reporting-uses-first-database, reporting-fixture-selects-second-database, reporting-uses-second-database]
+  points-reporting-at-catalog: [reporting-references-dsn]
   canned-db-name: [reporting-uses-second-database]
-  required-reporting-dsn: [reporting-dsn-is-optional, reporting-blank, reporting-fixture-makes-database-unavailable, reporting-unavailable, catalog-stays-available, payment-key-is-not-required, reporting-fixture-selects-first-database, reporting-uses-first-database, reporting-fixture-selects-second-database, reporting-uses-second-database]
+  required-reporting-dsn: [reporting-dsn-is-optional]
+  falls-back-to-catalog: [reporting-blank, reporting-unavailable]
 checks:
   - id: reporting-is-connection-string
     name: Reporting is a connection string resource

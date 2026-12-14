@@ -345,6 +345,35 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task RuntimeFailureReportsTheAspireReasonAndExitCode()
+    {
+        var builder = DistributedApplicationTestingBuilder.Create([], (o, _) => o.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name);
+        builder.Services.Configure<ResourceNotificationServiceOptions>(o => o.DefaultWaitBehavior = WaitBehavior.StopOnResourceUnavailable);
+        var install = builder.AddExecutable("storefront-install", "npm", ".", "install");
+        var storefront = builder.AddExecutable("storefront", "npm", ".", "run", "dev").WaitForCompletion(install).Resource;
+        await using var app = await builder.BuildAsync();
+        await app.ResourceNotifications.PublishUpdateAsync(install.Resource, snapshot => snapshot with
+        {
+            State = new ResourceStateSnapshot(KnownResourceStates.Exited, KnownResourceStateStyles.Error),
+            ExitCode = 1,
+        });
+        await app.ResourceNotifications.PublishUpdateAsync(storefront, snapshot => snapshot with
+        {
+            State = new ResourceStateSnapshot(KnownResourceStates.Exited, KnownResourceStateStyles.Error),
+            ExitCode = 17,
+        });
+
+        var result = await CheckRunner.EvaluateRuntimeAsync(new() { Type = "http", Resource = "storefront" }, app,
+            app.Services.GetRequiredService<DistributedApplicationModel>(), [], default)
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(result.Passed);
+        Assert.True(result.InfrastructureFailure);
+        Assert.Contains("failed to start", result.Message);
+        Assert.Contains("Process exit code: 17", result.Message);
+        Assert.Contains("'storefront-install' exited with code 1", result.Message);
+    }
+
+    [Fact]
     public async Task QuickChecksEvaluateTheModelWithoutStartingTheApp()
     {
         var builder = DistributedApplicationTestingBuilder.Create([], (options, _) =>

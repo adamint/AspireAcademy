@@ -14,6 +14,11 @@ namespace AspireAcademy.Grader.Runner;
 
 public static class ArtifactChecks
 {
+    public static IEnumerable<string> ReadEnvironmentSecrets() =>
+        Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .Where(e => Regex.IsMatch((string)e.Key, "secret|token|password|credential|key|connection", RegexOptions.IgnoreCase))
+            .Select(e => (string)e.Value!);
+
     public static string DescribeFailure(Exception error, IEnumerable<string> secrets)
     {
         var known = secrets.Where(s => !string.IsNullOrEmpty(s)).Distinct().OrderByDescending(s => s.Length).ToArray();

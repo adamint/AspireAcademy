@@ -28,6 +28,8 @@ aspire-academy check                      # grade it
 aspire-academy hint                       # stuck? one hint at a time
 ```
 
+`start` tries to make an initial Git commit for the starter. If Git is unavailable or takes too long, the workspace is still ready.
+
 `check` prints the workspace, then builds and runs its code as your user. Only check workspaces you trust. Use `check --quick` to check the app model without starting resources or recording a pass.
 
 ### Use your AI client as the tutor

@@ -18,6 +18,12 @@ public static class TestHome
 
 public static class Repo
 {
+    public static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    public static string ComparablePath(string path) =>
+        OperatingSystem.IsMacOS() ? path.Replace("/private/var/", "/var/") : path;
+
     public static string Curriculum
     {
         get
@@ -188,7 +194,7 @@ public class MaterializerTests
         var (reset, message) = inside.Start("basics-service-defaults", null, reset: true);
         Assert.True(reset, message);
         var backup = Assert.Single(Directory.GetDirectories(Path.Combine(root, ".aspire-academy"), "backup-*"));
-        Assert.Contains(backup.Replace("/private/var/", "/var/"), message.Replace("/private/var/", "/var/"));
+        Assert.Contains(Repo.ComparablePath(backup), Repo.ComparablePath(message), Repo.PathComparison);
         Assert.Equal("// mine", File.ReadAllText(Path.Combine(backup, "Bazaar.Api", "Program.cs")));
         Assert.NotEqual("// mine", File.ReadAllText(program));
         Assert.True(File.Exists(Path.Combine(root, "Bazaar.AppHost", "AppHost.cs")));
@@ -212,8 +218,8 @@ public class MaterializerTests
         Assert.Contains(OperatingSystem.IsWindows() ? "Set-Location -LiteralPath '..\\bazaar-config'" : "cd '../bazaar-config'", message);
 
         // Going back to that track from the old folder reuses the same folder.
-        Assert.Contains($"uses {sibling}".Replace("/private/var/", "/var/"),
-            new Academy(catalog, root).Start("config-secrets", null, reset: false).Message.Replace("/private/var/", "/var/"));
+        Assert.Contains($"uses {Repo.ComparablePath(sibling)}",
+            Repo.ComparablePath(new Academy(catalog, root).Start("config-secrets", null, reset: false).Message), Repo.PathComparison);
         Assert.Equal("config-secrets", LearnerWorkspace.At(sibling)!.ChallengeId);
     }
 

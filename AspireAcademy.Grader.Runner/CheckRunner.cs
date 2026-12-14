@@ -14,6 +14,8 @@ namespace AspireAcademy.Grader.Runner;
 // Loads the learner's AppHost through Aspire.Hosting.Testing and evaluates the checks.
 public static class CheckRunner
 {
+    const string ComposeRuntime = "docker";
+
     public static async Task<int> RunAsync(Type appHostEntryPoint, string requestPath, string resultsPath)
     {
         var request = JsonSerializer.Deserialize<CheckRequest>(await File.ReadAllTextAsync(requestPath), RunnerJson.Options)
@@ -143,7 +145,8 @@ public static class CheckRunner
             builder.Configuration["ASPIRE_HOME"] = Path.Combine(scratch, "aspire");
             if (deploy)
             {
-                builder.Configuration["DcpPublisher:ContainerRuntime"] = "docker";
+                // Aspire's resolver also passes this runtime to SDK publish as /p:LocalRegistry=Docker.
+                builder.Configuration["DcpPublisher:ContainerRuntime"] = ComposeRuntime;
             }
             builder.Services.PostConfigure<PipelineOptions>(options =>
             {
@@ -225,13 +228,14 @@ public static class CheckRunner
 
         if (pipeline)
         {
+            string[] images = [];
             if (deploy)
             {
                 IsolateFromLearnerData(model, scratch);
-                ConfigureDeployment(model, deploymentId);
+                images = ConfigureDeployment(model, deploymentId, app.Services.GetRequiredService<IDistributedApplicationPipeline>());
             }
             startAllowed.TrySetResult();
-            await EvaluatePipelineAsync(app, model, executionContext, deploy, deploymentId, output, artifacts, deploy ? runtimeChecks : [],
+            await EvaluatePipelineAsync(app, model, executionContext, deploy, deploymentId, output, images, artifacts, deploy ? runtimeChecks : [],
                 report, startClock, request.RuntimeTimeoutSeconds, request.Parameters.Values, startup.Token, ct);
             return;
         }
@@ -289,19 +293,20 @@ public static class CheckRunner
             var runtimeClock = Stopwatch.StartNew();
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
+            var secrets = request.Parameters.Values.Concat(ArtifactChecks.ReadEnvironmentSecrets()).ToArray();
             foreach (var check in runtimeChecks)
             {
                 ct.ThrowIfCancellationRequested();
                 results.Add(check.Type is CheckTypes.Trace or CheckTypes.Log
                     ? Assertions.Result(check, await traces.CheckAsync(check, cts.Token))
-                    : await EvaluateRuntimeAsync(check, app, model, cts.Token));
+                    : await EvaluateRuntimeAsync(check, app, model, secrets, cts.Token));
             }
             report.Runtime = runtimeClock.Elapsed;
         }
     }
 
     static async Task EvaluatePipelineAsync(DistributedApplication app, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext,
-        bool deploy, string deploymentId, string output, List<CheckSpec> artifacts, List<CheckSpec> runtime, RunnerReport report, Stopwatch startClock,
+        bool deploy, string deploymentId, string output, string[] images, List<CheckSpec> artifacts, List<CheckSpec> runtime, RunnerReport report, Stopwatch startClock,
         int runtimeTimeoutSeconds, IEnumerable<string> secrets, CancellationToken startup, CancellationToken ct)
     {
         var environments = model.Resources.OfType<IComputeEnvironmentResource>().ToList();
@@ -342,10 +347,7 @@ public static class CheckRunner
         catch (Exception ex)
         {
             report.Start = startClock.Elapsed;
-            var environmentSecrets = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                .Where(e => System.Text.RegularExpressions.Regex.IsMatch((string)e.Key, "secret|token|password|credential|key", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                .Select(e => (string)e.Value!);
-            var details = ArtifactChecks.DescribeFailure(ex, secrets.Concat(environmentSecrets).Concat(ArtifactChecks.ReadComposeSecrets(output, envName)));
+            var details = ArtifactChecks.DescribeFailure(ex, secrets.Concat(ArtifactChecks.ReadEnvironmentSecrets()).Concat(ArtifactChecks.ReadComposeSecrets(output, envName)));
             report.Results.AddRange(artifacts.Concat(runtime).Where(c => !report.Results.Any(r => r.Id == c.Id))
                 .Select(c => Assertions.Result(c, $"The {(deploy ? "deploy" : "publish")} pipeline failed ({details}). Run `aspire {(deploy ? "deploy" : "publish")}` for details.")
                     with { InfrastructureFailure = true }));
@@ -371,7 +373,6 @@ public static class CheckRunner
                 }
 
                 using var imageCleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var images = model.Resources.Where(r => r.RequiresImageBuild()).Select(r => $"{ImageName(deploymentId, r)}:latest").ToArray();
                 try
                 {
                     if (images.Length > 0 && await ArtifactChecks.RemoveImagesAsync(output, imageCleanup.Token, images) != 0)
@@ -474,7 +475,7 @@ public static class CheckRunner
 
     static async Task<(string? Runtime, string? Failure)> ProbeContainerRuntimeAsync(bool dockerOnly, CancellationToken ct)
     {
-        var runtimes = dockerOnly ? new[] { "docker" }
+        var runtimes = dockerOnly ? new[] { ComposeRuntime }
             : Environment.GetEnvironmentVariable("ASPIRE_CONTAINER_RUNTIME") switch
             {
                 "docker" => ["docker"],
@@ -524,8 +525,9 @@ public static class CheckRunner
 
     static string ImageName(string deploymentId, IResource resource) => $"aa-{deploymentId}-{resource.Name.ToLowerInvariant()}";
 
-    static void ConfigureDeployment(DistributedApplicationModel model, string deploymentId)
+    static string[] ConfigureDeployment(DistributedApplicationModel model, string deploymentId, IDistributedApplicationPipeline pipeline)
     {
+        var images = new List<string>();
         foreach (var resource in model.Resources)
         {
             foreach (var fixedName in resource.Annotations.OfType<ContainerNameAnnotation>().ToList())
@@ -536,21 +538,35 @@ public static class CheckRunner
             {
                 continue;
             }
+            var image = ImageName(deploymentId, resource);
+            images.Add($"{image}:latest");
 #pragma warning disable ASPIREPIPELINES003 // Assign per-grade image names instead of overwriting local project images.
             resource.Annotations.Add(new ContainerBuildOptionsCallbackAnnotation(context =>
             {
-                context.LocalImageName = ImageName(deploymentId, resource);
+                context.LocalImageName = image;
                 context.LocalImageTag = "latest";
             }));
             resource.Annotations.Add(new ContainerImagePushOptionsCallbackAnnotation(context =>
             {
-                context.Options.RemoteImageName = ImageName(deploymentId, resource);
+                context.Options.RemoteImageName = image;
                 context.Options.RemoteImageTag = "latest";
             }));
 #pragma warning restore ASPIREPIPELINES003
+#pragma warning disable ASPIREPROJECTS001 // Use the same SDK publishing check as Aspire's image builder.
+            if (resource.SupportsDotnetProgramPublishing())
+#pragma warning restore ASPIREPROJECTS001
+            {
+                // Aspire 17.0.1's local tag step reads the image annotation, not LocalImageName.
+                // Adding it before the build would make Aspire skip building a supposedly prebuilt image.
+                pipeline.WithFinalAction($"build-{resource.Name}", _ =>
+                {
+                    resource.Annotations.Add(new ContainerImageAnnotation { Image = image, Tag = "latest" });
+                    return Task.CompletedTask;
+                });
+            }
             foreach (var build in resource.Annotations.OfType<DockerfileBuildAnnotation>())
             {
-                build.ImageName = ImageName(deploymentId, resource);
+                build.ImageName = image;
                 build.ImageTag = "latest";
                 foreach (var name in new[] { "NUGET_SOURCE", "NPM_CONFIG_REGISTRY" })
                 {
@@ -561,6 +577,7 @@ public static class CheckRunner
                 }
             }
         }
+        return [.. images];
     }
 
     // The model checks above already saw the learner's persistent lifetimes and data volumes. For the run, every
@@ -739,7 +756,8 @@ public static class CheckRunner
         return current;
     }
 
-    static async Task<CheckResult> EvaluateRuntimeAsync(CheckSpec check, DistributedApplication app, DistributedApplicationModel model, CancellationToken ct)
+    public static async Task<CheckResult> EvaluateRuntimeAsync(CheckSpec check, DistributedApplication app, DistributedApplicationModel model,
+        IReadOnlyCollection<string> secrets, CancellationToken ct)
     {
         if (Assertions.Find(model, check.Resource) is not { } resource)
         {
@@ -750,16 +768,17 @@ public static class CheckRunner
         {
             if (check.Type == CheckTypes.Invoke)
             {
+                stage = "run the command";
                 return Assertions.Result(check, await InvokeAsync(app, resource, check, ct));
             }
             if (check.Type == CheckTypes.Healthy)
             {
                 await app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name, ct);
-                stage = "answer the HTTP check";
                 return Assertions.Result(check, null);
             }
 
             await app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name, ct);
+            stage = "answer the HTTP check";
             using var client = app.CreateHttpClient(check.Resource!, check.Endpoint);
             client.Timeout = Timeout.InfiniteTimeSpan;
             return Assertions.Result(check, await PollHttpAsync(client, check, ct));
@@ -770,7 +789,17 @@ public static class CheckRunner
         }
         catch (Exception ex)
         {
-            return Assertions.Result(check, $"The runtime check couldn't be evaluated ({ex.GetType().Name}).");
+            var details = ArtifactChecks.DescribeFailure(ex, secrets);
+            var exitCode = app.ResourceNotifications.TryGetCurrentState(resource.Name, out var current) && current.Snapshot.ExitCode is { } code
+                ? $" Process exit code: {code}."
+                : "";
+            var dependencyFailures = resource.Annotations.OfType<WaitAnnotation>()
+                .Select(w => app.ResourceNotifications.TryGetCurrentState(w.Resource.Name, out var state) &&
+                    state.Snapshot.ExitCode is { } dependencyExit && dependencyExit != 0
+                        ? $" '{w.Resource.Name}' exited with code {dependencyExit}." : null)
+                .OfType<string>().Distinct().Take(3);
+            return Assertions.Result(check, $"The runtime check couldn't be evaluated while waiting for '{resource.Name}' to {stage} ({details}).{exitCode}{string.Concat(dependencyFailures)} Check its logs with `aspire run`.")
+                with { InfrastructureFailure = true };
         }
     }
 

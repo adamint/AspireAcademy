@@ -1,6 +1,7 @@
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using static AspireAcademy.Tool.Tests.Repo;
 
 namespace AspireAcademy.Tool.Tests;
 
@@ -15,21 +16,28 @@ public sealed class McpProtocolTests : IAsyncLifetime
 
     public async Task InitializeAsync() => client = await StartServerAsync(launchDir);
 
-    Task<McpClient> StartServerAsync(string workingDirectory)
+    Task<McpClient> StartServerAsync(string workingDirectory, string? gitShim = null)
     {
+        var environment = new Dictionary<string, string?>
+        {
+            ["ASPIRE_ACADEMY_HOME"] = home,
+            // Nothing listens here, so a stray sync fails fast instead of reaching learnaspire.dev.
+            ["ASPIRE_ACADEMY_API"] = "http://127.0.0.1:9",
+            ["DOTNET_CLI_UI_LANGUAGE"] = "en",
+        };
+        if (gitShim is not null)
+        {
+            environment["PATH"] = $"{gitShim}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}";
+            environment["GIT_TERMINAL_PROMPT"] = "1";
+            environment["GCM_INTERACTIVE"] = "always";
+        }
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Name = "aspire-academy",
             Command = "dotnet",
             Arguments = [ToolPath, "mcp"],
             WorkingDirectory = workingDirectory,
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["ASPIRE_ACADEMY_HOME"] = home,
-                // Nothing listens here, so a stray sync fails fast instead of reaching learnaspire.dev.
-                ["ASPIRE_ACADEMY_API"] = "http://127.0.0.1:9",
-                ["DOTNET_CLI_UI_LANGUAGE"] = "en",
-            },
+            EnvironmentVariables = environment,
         });
         return McpClient.CreateAsync(transport);
     }
@@ -94,7 +102,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
             Assert.Contains("start_challenge", await CallAsync(tool));
         }
         var task = await CallAsync("get_task");
-        Assert.Contains($"Launch folder: {ComparablePath(launchDir)}", ComparablePath(task));
+        Assert.Contains($"Launch folder: {ComparablePath(launchDir)}", ComparablePath(task), PathComparison);
         Assert.Contains("Workspace: none\nCurrent challenge: none", task);
         Assert.Contains("basics-add-apphost", await CallAsync("list_challenges"));
         Assert.Contains("Challenges passed: 0/", await CallAsync("get_progress"));
@@ -108,11 +116,11 @@ public sealed class McpProtocolTests : IAsyncLifetime
 
         // The server runs in launchDir, so it has to find the workspace start_challenge just made.
         var task = await CallAsync("get_task");
-        Assert.Contains($"Workspace: {ComparablePath(workspace)} (last started)", ComparablePath(task));
+        Assert.Contains($"Workspace: {ComparablePath(workspace)} (last started)", ComparablePath(task), PathComparison);
         Assert.Contains("Current challenge: basics-add-apphost", task);
         Assert.Contains("Add an AppHost", task, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Checks:", task);
-        Assert.Contains($"Workspace: {ComparablePath(workspace)} (last started)", ComparablePath(await CallAsync("get_progress")));
+        Assert.Contains($"Workspace: {ComparablePath(workspace)} (last started)", ComparablePath(await CallAsync("get_progress")), PathComparison);
 
         Assert.StartsWith("Hint 1/", await CallAsync("get_hint"));
         Assert.Contains("Hint 2/", await CallAsync("get_hint"));
@@ -129,7 +137,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
         var updates = new List<ProgressNotificationValue>();
         var passing = await CallAsync("run_check", new() { ["workspace"] = workspace }, progress: new SyncProgress(updates.Add));
         Assert.Contains("checks passed. 'basics-add-apphost' is done", passing);
-        Assert.Contains(updates, u => u.Message?.Contains(workspace, StringComparison.Ordinal) == true);
+        Assert.Contains(updates, u => u.Message is { } message && ComparablePath(message).Contains(ComparablePath(workspace), PathComparison));
         Assert.Contains(updates, u => u.Message?.StartsWith("Building") == true);
 
         Assert.Contains("Challenges passed: 1/", await CallAsync("get_progress"));
@@ -139,6 +147,40 @@ public sealed class McpProtocolTests : IAsyncLifetime
     [Fact]
     public async Task UnknownChallengeIsExplained() =>
         Assert.Contains("Unknown challenge 'nope'", await CallAsync("start_challenge", new() { ["id"] = "nope", ["directory"] = workspace }));
+
+    [Fact]
+    public async Task StarterIsReadyEvenWhenGitDoesNotExit()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // The fake executable below uses a POSIX shebang.
+        }
+        var shim = TempDir();
+        var executable = Path.Combine(shim, "git");
+        File.WriteAllText(executable, """
+            #!/bin/sh
+            printf '%s\n' "$GIT_TERMINAL_PROMPT" "$GCM_INTERACTIVE" "$@" > git-invocation.txt
+            if IFS= read -r line; then exit 1; fi
+            printf '%s\n' 'stdin closed' >> git-invocation.txt
+            exec /bin/sleep 60
+            """.ReplaceLineEndings("\n"));
+        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        await using var server = await StartServerAsync(launchDir, shim);
+
+        var started = await CallAsync("start_challenge", new() { ["id"] = "basics-add-apphost", ["directory"] = workspace }, server: server)
+            .WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Contains("Git setup timed out. The starter files are ready.", started);
+        Assert.True(File.Exists(Path.Combine(workspace, ".aspire-academy.json")));
+        Assert.True(File.Exists(Path.Combine(workspace, "Bazaar.Api", "Program.cs")));
+        var invocation = File.ReadAllLines(Path.Combine(workspace, "git-invocation.txt"));
+        Assert.Equal(["0", "never"], invocation[..2]);
+        Assert.Contains("core.editor=true", invocation);
+        Assert.Contains("commit.gpgsign=false", invocation);
+        Assert.Contains("core.autocrlf=false", invocation);
+        Assert.Contains("credential.helper=", invocation);
+        Assert.Equal("stdin closed", invocation[^1]);
+    }
 
     [Fact]
     public async Task UnknownToolIsAnError()
@@ -162,7 +204,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
         await CallAsync("start_challenge", new() { ["id"] = "basics-add-apphost", ["directory"] = workspace });
         await using var inside = await StartServerAsync(workspace);
         var task = await CallAsync("get_task", server: inside);
-        Assert.Contains($"Workspace: {ComparablePath(workspace)} (launch folder)", ComparablePath(task));
+        Assert.Contains($"Workspace: {ComparablePath(workspace)} (launch folder)", ComparablePath(task), PathComparison);
         Assert.Contains("Current challenge: basics-add-apphost", task);
         Assert.Contains("FAIL  Has an AppHost project", await CallAsync("run_check", server: inside));
 
@@ -174,8 +216,8 @@ public sealed class McpProtocolTests : IAsyncLifetime
         await AssertWorkspaceRequired(inside, sibling);
         var check = await CallAsync("run_check", new() { ["workspace"] = sibling }, server: inside);
 
-        Assert.StartsWith($"Checking 'config-endpoints' in {ComparablePath(sibling)}", ComparablePath(check));
-        Assert.Contains(ComparablePath(invalidProject), ComparablePath(check));
+        Assert.StartsWith($"Checking 'config-endpoints' in {ComparablePath(sibling)}", ComparablePath(check), PathComparison);
+        Assert.Contains(ComparablePath(invalidProject), ComparablePath(check), PathComparison);
     }
 
     [Fact]
@@ -184,7 +226,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
         await CallAsync("start_challenge", new() { ["id"] = "basics-add-apphost", ["directory"] = workspace });
         await AssertWorkspaceRequired(client, workspace);
         await using var restarted = await StartServerAsync(launchDir);
-        Assert.Contains($"Workspace: {ComparablePath(workspace)} (last started)", ComparablePath(await CallAsync("get_task", server: restarted)));
+        Assert.Contains($"Workspace: {ComparablePath(workspace)} (last started)", ComparablePath(await CallAsync("get_task", server: restarted)), PathComparison);
         await AssertWorkspaceRequired(restarted, workspace);
 
         var relative = await restarted.CallToolAsync("run_check", new Dictionary<string, object?> { ["workspace"] = "bazaar" });
@@ -197,11 +239,9 @@ public sealed class McpProtocolTests : IAsyncLifetime
         var refused = await server.CallToolAsync("run_check");
         Assert.True(refused.IsError);
         var message = ComparablePath(Assert.IsType<TextContentBlock>(Assert.Single(refused.Content)).Text);
-        Assert.Contains($"Workspace: {ComparablePath(path)} (last started)", message);
+        Assert.Contains($"Workspace: {ComparablePath(path)} (last started)", message, PathComparison);
         Assert.Contains("absolute path as `workspace`", message);
     }
-
-    static string ComparablePath(string path) => path.Replace("/private/var/", "/var/");
 
     [Theory]
     [InlineData(null)]
@@ -225,7 +265,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
         args["confirm"] = true;
         var reset = await CallAsync("start_challenge", args);
         var backup = Assert.Single(Directory.GetDirectories(Path.Combine(workspace, ".aspire-academy"), "backup-*"));
-        Assert.Contains(ComparablePath(backup), ComparablePath(reset));
+        Assert.Contains(ComparablePath(backup), ComparablePath(reset), PathComparison);
         Assert.Equal("my work", File.ReadAllText(Path.Combine(backup, "mine.txt")));
         Assert.False(File.Exists(learnerFile));
     }
