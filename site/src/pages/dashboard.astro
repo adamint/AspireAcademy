@@ -17,7 +17,7 @@ const trackData = tracks.map((track) => ({
   <div class="dashboard" data-dashboard data-tracks={JSON.stringify(trackData)}>
     <section class="continue-card" aria-labelledby="continue-heading">
       <h2 id="continue-heading">Pick up where you left off</h2>
-      <p>Sign in to pick up from your synced progress. Offline or signed out, use the last lesson you opened in this browser.</p>
+      <p>Signed in, this follows your synced progress. Signed out, it opens the last lesson you viewed in this browser.</p>
       <ContinueLink fallbackHref={firstLesson?.href ?? '/get-started/'} fallbackLabel={firstLesson ? 'Start the first lesson' : 'Set up'} primary />
     </section>
 

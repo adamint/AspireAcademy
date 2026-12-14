@@ -34,6 +34,8 @@ public static class CheckRunner
                 (options, _) => options.DisableDashboard = true,
                 cancel.Token);
             builder.Services.AddLogging(logging => logging.ClearProviders());
+            // Results are ready once checks finish; DCP still stops the learner's processes after the runner exits.
+            builder.Configuration["DcpPublisher:WaitForResourceCleanup"] = "false";
             var builderTime = clock.Elapsed;
 
             var report = new RunnerReport();
