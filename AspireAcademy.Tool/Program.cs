@@ -31,17 +31,36 @@ const string Usage = """
     """;
 
 var verbose = args.Contains("--verbose");
+var commandArgs = args.Where(arg => arg != "--verbose").ToArray();
+var grading = commandArgs.FirstOrDefault() is "check" or "verify";
+using var cancellation = new CancellationTokenSource();
+if (grading) Console.CancelKeyPress += Cancel;
 try
 {
-    return await RunAsync(args.Where(arg => arg != "--verbose").ToArray());
+    return await RunAsync(commandArgs, cancellation.Token);
+}
+catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+{
+    Console.Error.WriteLine("Grading cancelled.");
+    return 130;
 }
 catch (Exception e) when (e is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException
     or JsonException or YamlException or HttpRequestException or TimeoutException or OperationCanceledException or InvalidOperationException)
 {
     return Fail(verbose ? e.ToString() : e.Message.ReplaceLineEndings(" "));
 }
+finally
+{
+    if (grading) Console.CancelKeyPress -= Cancel;
+}
 
-static async Task<int> RunAsync(string[] args)
+void Cancel(object? sender, ConsoleCancelEventArgs e)
+{
+    e.Cancel = true;
+    _ = cancellation.CancelAsync();
+}
+
+static async Task<int> RunAsync(string[] args, CancellationToken ct)
 {
     if (args.Length == 0)
     {
@@ -91,7 +110,7 @@ static async Task<int> RunAsync(string[] args)
                 return NotInWorkspace();
             }
             var challenge = catalog.FindChallenge(id) ?? throw new ArgumentException($"Unknown challenge '{id}'.");
-            var report = await academy.CheckAsync(challenge, workspace?.Root ?? Directory.GetCurrentDirectory(), Console.WriteLine, quick: flag);
+            var report = await academy.CheckAsync(challenge, workspace?.Root ?? Directory.GetCurrentDirectory(), Console.WriteLine, ct, quick: flag);
             Console.WriteLine();
             Console.WriteLine(academy.FormatReport(challenge, report));
             if (report.Passed && await academy.SyncAsync() is { } note)
@@ -137,7 +156,7 @@ static async Task<int> RunAsync(string[] args)
             var bad = 0;
             foreach (var challenge in challenges)
             {
-                var outcomes = await Verifier.VerifyAsync(challenge, Console.WriteLine);
+                var outcomes = await Verifier.VerifyAsync(challenge, Console.WriteLine, ct);
                 bad += outcomes.Count(o => !o.Ok);
             }
             Console.WriteLine(bad == 0 ? $"All {challenges.Count} challenges verified." : $"{bad} variant(s) didn't grade as expected.");

@@ -27,7 +27,10 @@ public sealed class CheckSpec
     public string? Annotation { get; set; }
     public string? Command { get; set; }
     public string? Span { get; set; }
+    public int? Count { get; set; }
     public Dictionary<string, string>? Attributes { get; set; }
+    public List<string>? AbsentAttributes { get; set; }
+    public List<string>? InTraceWith { get; set; }
     public List<string>? Resources { get; set; }
     public Dictionary<string, string>? Yaml { get; set; }
     public string? Path { get; set; }
@@ -50,6 +53,7 @@ public sealed class CheckSpec
     public Dictionary<string, string>? Headers { get; set; }
     public Dictionary<string, string>? RequestHeaders { get; set; }
     public string? NotContains { get; set; }
+    public bool RetryUnsafe { get; set; }
     // http: keep retrying for up to this many seconds, for state that changes in the background (a worker, a cache expiry).
     public int? Within { get; set; }
     // http: the response, body included, has to arrive within this many seconds.
@@ -59,7 +63,7 @@ public sealed class CheckSpec
     public List<string>? Mutants { get; set; }
 
     [JsonIgnore]
-    public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http or CheckTypes.Invoke or CheckTypes.Trace;
+    public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http or CheckTypes.Invoke or CheckTypes.Trace or CheckTypes.Log;
 }
 
 public static class CheckModes
@@ -83,13 +87,14 @@ public static class CheckTypes
     public const string Http = "http";
     public const string Invoke = "invoke";
     public const string Trace = "trace";
+    public const string Log = "log";
     public const string Artifact = "artifact";
     public const string Volume = "volume";
     public const string Command = "command";
     // Runs `dotnet test` in the learner's workspace. The tool evaluates it, not the runner.
     public const string Tests = "tests";
 
-    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Annotation, Healthy, Http, Invoke, Trace, Artifact, Volume, Command, Tests];
+    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Annotation, Healthy, Http, Invoke, Trace, Log, Artifact, Volume, Command, Tests];
 }
 
 public sealed class CheckRequest
@@ -107,10 +112,13 @@ public sealed class CheckRequest
 public sealed record CheckResult(string Id, string Name, bool Passed, string? Message, string? Hint)
 {
     public bool Skipped { get; init; }
+    public bool InfrastructureFailure { get; init; }
 }
 
 public sealed class RunnerReport
 {
+    [JsonIgnore]
+    public bool PreserveScratch { get; set; }
     public List<CheckResult> Results { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
     public TimeSpan Model { get; set; }

@@ -10,6 +10,8 @@ builder.Services.AddHttpClient("api", client =>
 
 var app = builder.Build();
 
+app.MapDefaultEndpoints();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapGet("/ping", () => Results.Ok());

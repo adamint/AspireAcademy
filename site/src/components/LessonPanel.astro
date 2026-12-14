@@ -17,7 +17,7 @@ const { trackId, lessonId, challenge, xp } = Astro.props;
 </section>
 
 <script>
-  import { ApiError, api, getProfile } from '../lib/api';
+  import { ApiError, completeLesson, getProfile } from '../lib/api';
   import { rememberLesson } from '../lib/continue';
 
   const panel = document.querySelector<HTMLElement>('[data-lesson-panel]');
@@ -53,7 +53,7 @@ const { trackId, lessonId, challenge, xp } = Astro.props;
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        const result = await api<{ xp: number; newAchievements: string[] }>(`/api/me/lessons/${key}/complete`, { method: 'POST' });
+        const result = await completeLesson(key);
         const award = result.xp > 0 ? ` +${result.xp} XP.` : '';
         const milestones = result.newAchievements.length ? ' See your new milestones on the dashboard.' : '';
         showDone(`Lesson complete.${award}${milestones}`);

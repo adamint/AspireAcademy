@@ -17,7 +17,7 @@ const trackData = tracks.map((track) => ({
   <div class="dashboard" data-dashboard data-tracks={JSON.stringify(trackData)}>
     <section class="continue-card" aria-labelledby="continue-heading">
       <h2 id="continue-heading">Pick up where you left off</h2>
-      <p>Your last lesson is saved in this browser, with or without an account.</p>
+      <p>Sign in to pick up from your synced progress. Offline or signed out, use the last lesson you opened in this browser.</p>
       <ContinueLink fallbackHref={firstLesson?.href ?? '/get-started/'} fallbackLabel={firstLesson ? 'Start the first lesson' : 'Set up'} primary />
     </section>
 
@@ -51,7 +51,7 @@ const trackData = tracks.map((track) => ({
 
 <script>
   import { ApiError, api, getProfile, signOut, type Milestone, type ProfileState } from '../lib/api';
-  import { lastLesson } from '../lib/continue';
+  import { nextLesson, type LessonLink } from '../lib/continue';
 
   const root = document.querySelector<HTMLElement>('[data-dashboard]')!;
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
@@ -59,7 +59,7 @@ const trackData = tracks.map((track) => ({
     id: string;
     title: string;
     href: string;
-    lessons: { key: string; title: string; href: string; trackId: string }[];
+    lessons: LessonLink[];
     challenges: string[];
   }[];
   const lessons = trackData.flatMap((track) => track.lessons);
@@ -71,7 +71,7 @@ const trackData = tracks.map((track) => ({
   const state = await getProfile();
 
   function showProgress(state: ProfileState) {
-    const saved = lastLesson(lessons);
+    const saved = nextLesson(lessons, state);
     const current = trackData.find((track) => track.id === saved?.trackId)
       ?? trackData.find((track) => track.lessons.length > 0) ?? trackData[0];
     if (current) {
@@ -108,6 +108,7 @@ const trackData = tracks.map((track) => ({
   }
 
   showProgress(state);
+  window.addEventListener('academy-account-change', async () => showProgress(await getProfile()));
   if (state.kind === 'signed-in') {
     const { profile } = state;
     $('[data-account-section]').hidden = false;

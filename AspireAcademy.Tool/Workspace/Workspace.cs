@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using AspireAcademy.Tool.Curriculum;
+using AspireAcademy.Tool.Progress;
 
 namespace AspireAcademy.Tool.Workspace;
 
@@ -42,7 +43,8 @@ public sealed class LearnerWorkspace
     }
 
     public void Save() =>
-        File.WriteAllText(Path.Combine(Root, MarkerFile), JsonSerializer.Serialize(new MarkerState { Challenge = ChallengeId }, JsonOptions));
+        LocalProgress.WriteAtomically(WorkspacePaths.ForWrite(Root, MarkerFile),
+            JsonSerializer.Serialize(new MarkerState { Challenge = ChallengeId }, JsonOptions), ownerOnly: false);
 
     sealed class MarkerState
     {
@@ -50,6 +52,57 @@ public sealed class LearnerWorkspace
     }
 
     static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+}
+
+static class WorkspacePaths
+{
+    public static string FullPath(string root)
+    {
+        root = Path.GetFullPath(root);
+        // macOS exposes its system temp directories via these root-level aliases.
+        if (OperatingSystem.IsMacOS())
+        {
+            foreach (var alias in new[] { "/var", "/tmp" })
+            {
+                if ((root == alias || root.StartsWith($"{alias}/", StringComparison.Ordinal))
+                    && new DirectoryInfo(alias).ResolveLinkTarget(false)?.FullName == $"/private{alias}")
+                {
+                    root = $"/private{root}";
+                    break;
+                }
+            }
+        }
+
+        return root;
+    }
+
+    public static string ForWrite(string root, string? relative = null)
+    {
+        root = FullPath(root);
+        var target = relative is null ? root : Path.GetFullPath(relative, root);
+        var within = Path.GetRelativePath(root, target);
+        if (relative is not null && (within == "." || Path.IsPathRooted(within) || within == ".."
+            || within.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
+        {
+            throw new IOException($"Write target is outside the workspace: {target}");
+        }
+
+        for (string? path = target; path is not null; path = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)))
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException($"Can't write through a symbolic link or reparse point: {path}");
+                }
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // New files and directories are allowed. Keep checking their ancestors.
+            }
+        }
+        return target;
+    }
 }
 
 public static class Materializer
@@ -92,26 +145,28 @@ public static class Materializer
     // Later layers overwrite files from earlier ones.
     public static void Copy(string destination, params string[] layers)
     {
+        destination = WorkspacePaths.ForWrite(destination);
         Directory.CreateDirectory(destination);
         foreach (var layer in layers.Where(Directory.Exists))
         {
-            CopyDirectory(layer, destination);
+            CopyDirectory(layer, destination, "");
         }
     }
 
-    static void CopyDirectory(string source, string destination)
+    static void CopyDirectory(string source, string root, string relative)
     {
+        var destination = WorkspacePaths.ForWrite(root, relative.Length == 0 ? null : relative);
         Directory.CreateDirectory(destination);
         foreach (var file in Directory.GetFiles(source))
         {
-            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+            Replace(file, root, Path.Combine(relative, Path.GetFileName(file)), stamp: false);
         }
         foreach (var dir in Directory.GetDirectories(source))
         {
             var name = Path.GetFileName(dir);
             if (!SkippedDirectories.Contains(name))
             {
-                CopyDirectory(dir, Path.Combine(destination, name));
+                CopyDirectory(dir, root, Path.Combine(relative, name));
             }
         }
     }
@@ -122,6 +177,7 @@ public static class Materializer
     // Differing ones are reported instead.
     public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root)
     {
+        root = WorkspacePaths.ForWrite(root);
         List<string> added = [], differing = [];
         var layers = Layers(challenge, includeOwnSolution: false).Where(Directory.Exists).ToList();
         var fixtures = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -140,11 +196,10 @@ public static class Materializer
                 {
                     continue;
                 }
-                var target = Path.Combine(root, relative);
+                var target = WorkspacePaths.ForWrite(root, relative);
                 if (!File.Exists(target))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    Replace(source, target);
+                    Replace(source, root, relative);
                     added.Add(relative);
                 }
                 else
@@ -157,7 +212,7 @@ public static class Materializer
                     if (layers.Where(d => d != challenge.StarterDirectory).Select(d => Path.Combine(d, relative))
                         .Any(f => File.Exists(f) && ReadNormalized(f) == current))
                     {
-                        Replace(source, target);
+                        Replace(source, root, relative);
                         added.Add(relative);
                     }
                     else
@@ -169,9 +224,7 @@ public static class Materializer
         }
         foreach (var (relative, source) in fixtures)
         {
-            var target = Path.Combine(root, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            Replace(source, target);
+            Replace(source, root, relative);
         }
         return (added, differing);
     }
@@ -185,20 +238,31 @@ public static class Materializer
 
     // File.Copy keeps the source's timestamp, which can be older than the build output, and then an incremental
     // build skips the new file. Stamp it so the next build picks it up.
-    static void Replace(string source, string target)
+    static void Replace(string source, string root, string relative, bool stamp = true)
     {
-        File.Copy(source, target, overwrite: true);
-        File.SetLastWriteTimeUtc(target, DateTime.UtcNow);
+        var target = WorkspacePaths.ForWrite(root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var temp = WorkspacePaths.ForWrite(root, $"{relative}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.Copy(source, temp);
+            if (stamp)
+            {
+                File.SetLastWriteTimeUtc(temp, DateTime.UtcNow);
+            }
+            File.Move(temp, WorkspacePaths.ForWrite(root, relative), overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
     }
 
     public static string BackUp(string root)
     {
-        var metadata = new DirectoryInfo(Path.Combine(root, LearnerWorkspace.MetadataDirectory));
-        if (metadata.LinkTarget is not null)
-        {
-            throw new IOException($"Can't back up the workspace: {metadata.FullName} is a symbolic link.");
-        }
-        var backup = metadata.CreateSubdirectory($"backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
+        root = WorkspacePaths.ForWrite(root);
+        var backupRelative = Path.Combine(LearnerWorkspace.MetadataDirectory, $"backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
+        var backup = Directory.CreateDirectory(WorkspacePaths.ForWrite(root, backupRelative));
         try
         {
             foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
@@ -208,7 +272,7 @@ public static class Materializer
                 {
                     continue;
                 }
-                var destination = Path.Combine(backup.FullName, entry.Name);
+                var destination = WorkspacePaths.ForWrite(root, Path.Combine(backupRelative, entry.Name));
                 if (entry is DirectoryInfo directory)
                 {
                     directory.MoveTo(destination);
@@ -230,12 +294,15 @@ public static class Materializer
     {
         try
         {
+            root = WorkspacePaths.ForWrite(root);
+            WorkspacePaths.ForWrite(root, ".git");
             if (!RunGit(root, "init", "--quiet"))
             {
                 return "Couldn't initialize Git. The starter files are ready.";
             }
-            var info = Directory.CreateDirectory(Path.Combine(root, ".git", "info"));
-            File.AppendAllText(Path.Combine(info.FullName, "exclude"), $"\n/{LearnerWorkspace.MetadataDirectory}/\n");
+            Directory.CreateDirectory(WorkspacePaths.ForWrite(root, Path.Combine(".git", "info")));
+            var exclude = WorkspacePaths.ForWrite(root, Path.Combine(".git", "info", "exclude"));
+            File.AppendAllText(exclude, $"\n/{LearnerWorkspace.MetadataDirectory}/\n");
             if (!RunGit(root, "add", "--all")
                 || !RunGit(root, "-c", "user.name=Aspire Academy", "-c", "user.email=academy@learnaspire.dev",
                     "-c", "commit.gpgSign=false", "-c", "core.hooksPath=.aspire-academy/no-hooks",

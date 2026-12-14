@@ -32,15 +32,12 @@ cd "$(dirname "$0")/.."
 step() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-WORKDIR=$(mktemp -d)
-DEPLOYER_RULE_ADDED=false
-ASPIRE_DEPLOY_STARTED=false
-INGRESS_RESTRICTED=false
+WORKDIR="$PWD/artifacts/deploy-$$"
+mkdir -p artifacts
+(umask 077; mkdir "$WORKDIR")
+DEPLOY_STARTED=false
 cleanup() {
-  if $ASPIRE_DEPLOY_STARTED && ! $INGRESS_RESTRICTED; then
-    echo "Reapplying the API's Cloudflare-only ingress before exiting" >&2
-    restrict_ingress false || echo "warning: api may be reachable without Cloudflare; rerun deploy/deploy.sh" >&2
-  elif $DEPLOYER_RULE_ADDED; then
+  if $DEPLOY_STARTED; then
     az containerapp ingress access-restriction remove -n api -g "$RESOURCE_GROUP" \
       --rule-name deployer -o none 2>/dev/null \
       || echo "warning: remove the 'deployer' access restriction on api by hand" >&2
@@ -56,9 +53,10 @@ done
 
 # A missing secret would make Aspire prompt, or deploy an empty value over the live one.
 missing=()
-for name in GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET ACADEMY_JWT_KEY CLOUDFLARE_API_TOKEN; do
-  [[ -n "${!name:-}" ]] || missing+=("$name")
-done
+[[ -n "${GITHUB_CLIENT_ID:-}" ]] || missing+=(GITHUB_CLIENT_ID)
+[[ -n "${GITHUB_CLIENT_SECRET:-}" ]] || missing+=(GITHUB_CLIENT_SECRET)
+[[ -n "${ACADEMY_JWT_KEY:-}" ]] || missing+=(ACADEMY_JWT_KEY)
+[[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] || missing+=(CLOUDFLARE_API_TOKEN)
 ((${#missing[@]} == 0)) || die "export these first: ${missing[*]}"
 ((${#ACADEMY_JWT_KEY} >= 44)) || die "ACADEMY_JWT_KEY is too short; use openssl rand -base64 48"
 
@@ -177,42 +175,15 @@ echo "Static Web Apps host: $SWA_HOST"
 # The default hostname stays allowed so the site works before and during the DNS move.
 CORS_ORIGINS="https://$APEX_DOMAIN,https://$WWW_DOMAIN,https://$SWA_HOST"
 
-# Only Cloudflare (plus this machine, for the smoke checks) may reach the API directly, so nobody
-# can go around the rate limit or spoof CF-Connecting-IP, which the API's own rate limiter keys
-# on. `aspire deploy` drops these rules, so they go back on right after it, and the exit trap
-# reapplies them if the script dies in between.
-restrict_ingress() {
-  local allow_deployer=$1 current_rules index=0 wanted=" " range stale
-  current_rules=$(az containerapp ingress access-restriction list -n api -g "$RESOURCE_GROUP" -o json)
-  set_restriction() {
-    if [[ "$(jq -r --arg n "$1" '.[] | select(.name == $n) | .ipAddressRange' <<<"$current_rules")" != "$2" ]]; then
-      az containerapp ingress access-restriction set -n api -g "$RESOURCE_GROUP" \
-        --rule-name "$1" --ip-address "$2" --action Allow -o none
-    fi
-  }
-  for range in $CF_RANGES; do
-    index=$((index + 1))
-    set_restriction "cloudflare-$index" "$range"
-    wanted+="cloudflare-$index "
-  done
-  if $allow_deployer; then
-    DEPLOYER_RULE_ADDED=true
-    set_restriction deployer "$DEPLOYER_IP/32"
-    wanted+="deployer "
-  fi
-  for stale in $(jq -r '.[].name' <<<"$current_rules"); do
-    [[ "$wanted" == *" $stale "* ]] && continue
-    az containerapp ingress access-restriction remove -n api -g "$RESOURCE_GROUP" --rule-name "$stale" -o none
-  done
-  echo "  $index Cloudflare ranges allowed"
-}
-
-CF_RANGES=$(curl -sS "$CF_API/ips" | jq -r '.result.ipv4_cidrs[]')
+# The AppHost deploys these allow rules in the same update as the API. Only the smoke checks
+# need direct access, so the exit trap removes the deployer's rule.
+CF_RANGES=$(curl -fsS "$CF_API/ips" | jq -er '.result.ipv4_cidrs | unique[]')
 [[ -n "$CF_RANGES" ]] || die "couldn't fetch Cloudflare's IP ranges"
-DEPLOYER_IP=$(curl -sS https://api.ipify.org)
+DEPLOYER_IP=$(curl -fsS https://api.ipify.org)
+[[ -n "$DEPLOYER_IP" ]] || die "couldn't fetch the deployer's IP address"
 
 step "Deploying the API and Cosmos DB with Aspire"
-ASPIRE_DEPLOY_STARTED=true
+DEPLOY_STARTED=true
 # --clear-cache keeps Aspire from saving these secrets in its local deployment state, and
 # from deploying a stale cached value after one of them is rotated.
 env Azure__SubscriptionId="$SUBSCRIPTION_ID" Azure__ResourceGroup="$RESOURCE_GROUP" \
@@ -221,11 +192,18 @@ env Azure__SubscriptionId="$SUBSCRIPTION_ID" Azure__ResourceGroup="$RESOURCE_GRO
   "Parameters__github-client-id=$GITHUB_CLIENT_ID" \
   "Parameters__github-client-secret=$GITHUB_CLIENT_SECRET" \
   "Parameters__cors-origins=$CORS_ORIGINS" \
+  "Parameters__api-origin=https://$API_DOMAIN" \
+  "Parameters__site-origin=https://$APEX_DOMAIN" \
+  "Parameters__cloudflare-ranges=$CF_RANGES" \
+  "Parameters__deployer-ip=$DEPLOYER_IP" \
   aspire deploy --apphost apphost.cs --non-interactive --clear-cache --nologo
 
-step "Limiting API ingress to Cloudflare's IP ranges"
-restrict_ingress true
-INGRESS_RESTRICTED=true
+step "Verifying the API's ingress restrictions"
+rules=$(az containerapp ingress access-restriction list -n api -g "$RESOURCE_GROUP" -o json)
+jq -r '.[] | "  \(.name): \(.action) \(.ipAddressRange)"' <<<"$rules"
+expected=$(printf '%s\n%s/32\n' "$CF_RANGES" "$DEPLOYER_IP" | sort)
+actual=$(jq -er 'if all(.[]; .action == "Allow") then .[].ipAddressRange else error("non-Allow rule") end' <<<"$rules" | sort)
+[[ "$actual" == "$expected" ]] || die "the API doesn't have the expected Cloudflare and deployer ingress rules"
 
 step "Checking the API's replica limits"
 # The AppHost sets 0-1. A portal edit or a changed Aspire default would quietly undo that,
@@ -244,8 +222,7 @@ API_FQDN=$(az containerapp show -n api -g "$RESOURCE_GROUP" \
   --query properties.configuration.ingress.fqdn -o tsv)
 [[ -n "$API_FQDN" ]] || die "api has no ingress FQDN"
 
-# Aspire's generated ingress has no custom domains or IP rules, so each deploy drops them.
-# Like the replica check, this reapplies them after every aspire deploy.
+# Custom domains aren't in the Aspire model, so bind the hostname after deployment.
 step "Putting the API behind Cloudflare at $API_DOMAIN"
 API_ENV_ID=$(az containerapp show -n api -g "$RESOURCE_GROUP" --query properties.managedEnvironmentId -o tsv)
 API_ENV=${API_ENV_ID##*/}
@@ -293,13 +270,17 @@ fi
 cf_record CNAME "$API_DOMAIN" "$API_FQDN" true
 
 step "Building the site against https://$API_DOMAIN"
-(cd site && npm ci --no-audit --no-fund && PUBLIC_API_URL="https://$API_DOMAIN" npm run build)
+without_deploy_secrets() {
+  env -u GITHUB_CLIENT_ID -u GITHUB_CLIENT_SECRET -u ACADEMY_JWT_KEY -u CLOUDFLARE_API_TOKEN -u SWA_TOKEN "$@"
+}
+(cd site && without_deploy_secrets npm ci --no-audit --no-fund &&
+  PUBLIC_API_URL="https://$API_DOMAIN" without_deploy_secrets npm run build)
 
 step "Deploying the site to Static Web Apps"
+# The SWA CLI is pinned in deploy/package-lock.json, so a deploy never runs whatever npx resolves today.
+(cd deploy && without_deploy_secrets npm ci --no-audit --no-fund --silent)
 SWA_TOKEN=$(az staticwebapp secrets list -n "$SWA_NAME" -g "$RESOURCE_GROUP" \
   --query properties.apiKey -o tsv)
-# The SWA CLI is pinned in deploy/package-lock.json, so a deploy never runs whatever npx resolves today.
-(cd deploy && npm ci --no-audit --no-fund --silent)
 deploy/node_modules/.bin/swa deploy site/dist \
   --deployment-token "$SWA_TOKEN" --env production
 
@@ -307,18 +288,18 @@ step "Smoke checking"
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 90 -A "$UA" "$@"; }
 direct="https://$API_FQDN"
 site=$(status "https://$SWA_HOST/")
-lesson=$(status "https://$SWA_HOST/tracks/basics/01-meet-bazaar/")
+lesson=$(status "https://$SWA_HOST/tracks/basics/02-add-an-apphost/")
 curriculum=$(status "$direct/api/curriculum") # the first call may wake the API from zero
-leaderboard=$(status "$direct/api/leaderboard/all-time")
+ready=$(status "$direct/ready")
 devlogin=$(status -X POST -H 'Content-Type: application/json' -d '{"login":"smoke"}' "$direct/auth/dev")
 cors=$(curl -s -o /dev/null -D - -X OPTIONS -A "$UA" -H "Origin: https://$APEX_DOMAIN" \
   -H 'Access-Control-Request-Method: GET' "$direct/api/me/" | tr -d '\r' \
   | awk -F': ' 'tolower($1) == "access-control-allow-origin" {print $2}')
-echo "site=$site lesson=$lesson curriculum=$curriculum leaderboard=$leaderboard dev-login=$devlogin cors=[$cors]"
+echo "site=$site lesson=$lesson curriculum=$curriculum ready=$ready dev-login=$devlogin cors=[$cors]"
 [[ "$site" == 200 ]] || die "site returned $site"
 [[ "$lesson" == 200 ]] || die "lesson page returned $lesson"
 [[ "$curriculum" == 200 ]] || die "/api/curriculum returned $curriculum"
-[[ "$leaderboard" == 200 ]] || die "/api/leaderboard/all-time returned $leaderboard (can the API reach Cosmos DB?)"
+[[ "$ready" == 200 ]] || die "/ready returned $ready (can the API read the Cosmos DB container?)"
 [[ "$devlogin" == 404 ]] || die "dev login is reachable in production ($devlogin)"
 [[ "$cors" == "https://$APEX_DOMAIN" ]] || die "the API doesn't allow CORS from https://$APEX_DOMAIN"
 

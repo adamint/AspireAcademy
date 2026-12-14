@@ -52,19 +52,21 @@ jobs:
         env:
           ASPIRE_ACADEMY_ASPIRE_VERSION: ${{ steps.aspire.outputs.version }}
           ASPIRE_ACADEMY_TRACK: ${{ matrix.track }}
+          ASPIRE_ACADEMY_DRIFT_RESULTS: ${{ github.workspace }}/grading-deviations.ndjson
         run: |
           set -o pipefail
+          rm -f "$ASPIRE_ACADEMY_DRIFT_RESULTS"
           dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges' --logger 'console;verbosity=normal' 2>&1 | tee verify.log
 
-      # Only a verify step that ran and logged a grading failure means drift. Setup and network
-      # failures fail the run without filing an issue.
+      # Verification writes structured evidence only for disagreements with the expected grade.
       - name: Open or update an issue
-        if: failure() && steps.verify.outcome == 'failure' && hashFiles('verify.log') != ''
+        if: failure() && steps.verify.outcome == 'failure' && hashFiles('grading-deviations.ndjson') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.aspire.outputs.version }}
         run: |
           title="${{ matrix.track }} challenges fail on Aspire $VERSION"
+          jq -se 'length > 0 and all(.[]; .kind == "grading-deviation")' grading-deviations.ndjson >/dev/null || exit 0
           {
             echo
             echo "The weekly drift check verified every challenge against Aspire $VERSION and some didn't grade as expected."
@@ -72,13 +74,9 @@ jobs:
             echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             echo
             echo '```'
-            grep -E 'expected (pass|fail)|\[FAIL\]|error' verify.log | head -60 || true
+            jq -r '"\(.challenge) \(.variant): expected \(if .expectedPass then "pass" else ((.expectedFailures // []) | join(", ")) end); failed checks: \(.actualFailures | join(", "))"' grading-deviations.ndjson
             echo '```'
           } > body.md
-          if ! grep -qE 'expected (pass|fail)|\[FAIL\]' verify.log; then
-            echo "No grading failure in the log, so this isn't drift. Not filing an issue."
-            exit 0
-          fi
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file body.md

@@ -15,7 +15,7 @@ principles:
     summary: Without a timeout, a slow dependency holds threads and connections until the caller fails too. Budget the total deadline across retries.
   - id: retries-backoff-jitter
     title: Retry with backoff and jitter, and only what's safe
-    summary: Immediate synchronized retries amplify an outage. Back off exponentially, add jitter, cap attempts, and only retry idempotent or transient failures.
+    summary: Immediate synchronized retries amplify an outage. Retry only transient failures of safe or idempotent operations, with capped attempts, exponential backoff, and jitter.
   - id: circuit-breaking
     title: Stop calling what's already failing
     summary: A circuit breaker fails fast while a dependency is unhealthy, which protects both sides and gives it time to recover.

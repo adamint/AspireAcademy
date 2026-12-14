@@ -1,7 +1,7 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Code, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
-import { lessonHref, trackHref, trackRequirements, trackReady, tracks } from '../lib/curriculum';
+import { firstLabScaffold, lessonHref, trackHref, trackRequirements, trackReady, tracks } from '../lib/curriculum';
 
 const copilotCli = JSON.stringify({ mcpServers: { 'aspire-academy': { type: 'local', command: 'aspire-academy', args: ['mcp'], tools: ['*'] } } }, null, 2);
 const vscode = JSON.stringify({ servers: { 'aspire-academy': { type: 'stdio', command: 'aspire-academy', args: ['mcp'] } } }, null, 2);
@@ -13,7 +13,7 @@ const firstLesson = basics?.lessons.find((lesson) => lesson.challenge === 'basic
 <StarlightPage frontmatter={{ title: 'Get the tool', description: 'Install aspire-academy, start a challenge, and connect your AI client.' }}>
   <p>
     <code>aspire-academy</code> is a .NET tool. It hands out challenges, grades them on your machine and runs an MCP server so your AI
-    client can help you.
+    client can help you. The labs grade C# AppHosts.
   </p>
 
   <h2>What you need</h2>
@@ -34,8 +34,15 @@ const firstLesson = basics?.lessons.find((lesson) => lesson.challenge === 'basic
         <Code lang="bash" code="aspire-academy start basics-add-apphost" />
       </li>
       <li>
-        Read the task, make the change, then grade it:
-        <Code lang="bash" code={'aspire-academy task\naspire-academy check'} />
+        Scaffold the AppHost next to <code>Bazaar.slnx</code>:
+        <Code lang="bash" code={firstLabScaffold} />
+      </li>
+      <li>
+        Edit <code>Bazaar.AppHost/AppHost.cs</code> to add the API and storefront. Run <code>aspire-academy task</code> for the requirements.
+      </li>
+      <li>
+        Check your work:
+        <Code lang="bash" code="aspire-academy check" />
       </li>
     </ol>
   </Steps>

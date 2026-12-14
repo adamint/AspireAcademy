@@ -72,7 +72,8 @@ export const tracks: Track[] = (read('tracks.yaml').tracks as TrackDefinition[])
       return [{ id, title, lesson, principles, files }];
     });
 
-    return { ...track, lessons, challenges };
+    const title = track.id === 'polyglot' ? 'JS and Python services (C# AppHost)' : track.title;
+    return { ...track, title, lessons, challenges };
   });
 
 export const principles: Principle[] = read('principles.yaml').principles;
@@ -84,14 +85,14 @@ export const trackReady = (track: Track) => track.lessons.length > 0 && track.ch
 export const trackLabel = (track: Track) => ({
   basics: 'Basics', operate: 'Operate', integrations: 'Integrations', config: 'Configuration',
   resilience: 'Resilience', observability: 'Observability', testing: 'Testing', ai: 'AI',
-  polyglot: 'Polyglot', deploy: 'Deploy', extending: 'Extending', capstone: 'Capstone',
+  polyglot: 'JS/Python · C# AppHost', deploy: 'Deploy', extending: 'Extending', capstone: 'Capstone',
 }[track.id] ?? track.title);
 
 export function trackRequirements(track: Track): string[] {
-  if (track.id === 'deploy') return ['Docker running (the labs generate and run a Compose deployment).'];
+  if (track.id === 'deploy') return ['Docker running with Docker Compose.'];
   return [
     ...(track.order >= 3 ? ['A running container runtime.'] : []),
-    ...(track.id === 'polyglot' ? ['Node.js and Python.'] : []),
+    ...(track.id === 'polyglot' ? ['Node.js 20.19+ or 22.12+.', 'Python 3.11+ with pip and venv.'] : []),
     ...(track.id === 'ai' ? ['No model API key or cloud account needed.'] : []),
   ];
 }
@@ -101,4 +102,11 @@ export const lessonLinks = tracks.flatMap((track) => track.lessons.map((lesson) 
   title: lesson.title,
   href: lessonHref(track.id, lesson.id),
   trackId: track.id,
+  challenge: challengeForLesson(track, lesson)?.id,
 })));
+
+export function challengeForLesson(track: Track, lesson: Lesson) {
+  return track.challenges.find((challenge) => lesson.challenge ? challenge.id === lesson.challenge : challenge.lesson === lesson.id);
+}
+
+export const firstLabScaffold = 'aspire init --language csharp';

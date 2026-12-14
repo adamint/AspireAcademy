@@ -188,7 +188,7 @@ public class MaterializerTests
         var (reset, message) = inside.Start("basics-service-defaults", null, reset: true);
         Assert.True(reset, message);
         var backup = Assert.Single(Directory.GetDirectories(Path.Combine(root, ".aspire-academy"), "backup-*"));
-        Assert.Contains(backup, message);
+        Assert.Contains(backup.Replace("/private/var/", "/var/"), message.Replace("/private/var/", "/var/"));
         Assert.Equal("// mine", File.ReadAllText(Path.Combine(backup, "Bazaar.Api", "Program.cs")));
         Assert.NotEqual("// mine", File.ReadAllText(program));
         Assert.True(File.Exists(Path.Combine(root, "Bazaar.AppHost", "AppHost.cs")));
@@ -209,11 +209,66 @@ public class MaterializerTests
         var sibling = Path.Combine(parent, "bazaar-config");
         Assert.Equal("config-endpoints", LearnerWorkspace.At(sibling)!.ChallengeId);
         Assert.Equal("basics-parameters", LearnerWorkspace.At(root)!.ChallengeId);
-        Assert.Contains("cd ../bazaar-config", message.Replace('\\', '/'));
+        Assert.Contains(OperatingSystem.IsWindows() ? "Set-Location -LiteralPath '..\\bazaar-config'" : "cd '../bazaar-config'", message);
 
         // Going back to that track from the old folder reuses the same folder.
-        Assert.Contains($"uses {sibling}", new Academy(catalog, root).Start("config-secrets", null, reset: false).Message);
+        Assert.Contains($"uses {sibling}".Replace("/private/var/", "/var/"),
+            new Academy(catalog, root).Start("config-secrets", null, reset: false).Message.Replace("/private/var/", "/var/"));
         Assert.Equal("config-secrets", LearnerWorkspace.At(sibling)!.ChallengeId);
+    }
+
+    [Fact]
+    public void StartQuotesWorkspacePathsForTheShell()
+    {
+        var root = Repo.TempDir();
+        var (ok, message) = new Academy(Catalog.Load(Repo.Curriculum), root)
+            .Start("basics-add-apphost", "Ada's sandbox", reset: false);
+
+        Assert.True(ok, message);
+        Assert.Contains(OperatingSystem.IsWindows()
+            ? "Set-Location -LiteralPath 'Ada''s sandbox'"
+            : "cd 'Ada'\\''s sandbox'", message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DoesNotWriteThroughLinkedDestinationFolders(bool switching)
+    {
+        var curriculum = Repo.TempDir();
+        var track = new Track { Directory = curriculum };
+        var challenge = new Challenge { Id = "fixture", Track = track, Directory = Path.Combine(curriculum, "fixture") };
+        track.Challenges = [challenge];
+        var fixture = Path.Combine(challenge.StarterDirectory, "service");
+        Directory.CreateDirectory(fixture);
+        File.WriteAllText(Path.Combine(fixture, "AcademyFixtures.cs"), "starter");
+        var workspace = Repo.TempDir();
+        var outside = Repo.TempDir();
+        var untouched = Path.Combine(outside, "AcademyFixtures.cs");
+        File.WriteAllText(untouched, "keep");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(workspace, "service"), outside);
+        }
+        catch (IOException e) when (OperatingSystem.IsWindows() && (e.HResult & 0xffff) == 1314)
+        {
+            return; // Windows developer mode or SeCreateSymbolicLinkPrivilege is required.
+        }
+
+        var error = Assert.Throws<IOException>(() =>
+        {
+            if (switching)
+            {
+                Materializer.AddProvidedFiles(challenge, workspace);
+            }
+            else
+            {
+                Materializer.Starter(challenge, workspace);
+            }
+        });
+
+        Assert.Contains("symbolic link or reparse point", error.Message);
+        Assert.Equal("keep", File.ReadAllText(untouched));
     }
 
     [Fact]
@@ -289,13 +344,38 @@ public class AppHostLocatorTests
               <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" />
               <PackageReference Include="Aspire.Hosting.Redis"   Version="17.0.1" />
               <PackageReference Include="Npgsql" Version="9.0.0" />
+              <PackageReference Include="Aspire.Unrelated.Experimental" Version="1.2.3" />
             </ItemGroup></Project>
             """);
         Verifier.RetargetAspire(dir, "17.1.0");
         var text = File.ReadAllText(csproj);
         Assert.Equal(2, text.Split("17.1.0").Length - 1);
         Assert.Contains("Version=\"9.0.0\"", text);
+        Assert.Contains("Version=\"1.2.3\"", text);
         Assert.Equal("17.1.0", AppHostLocator.TryRead(csproj)!.AspireVersion);
+    }
+
+    [Fact]
+    public void MissingLanguageToolsAreReportedTogetherBeforeBuild()
+    {
+        var path = Write(Repo.TempDir(), "App.csproj", """
+            <Project><ItemGroup>
+              <PackageReference Include="Aspire.Hosting.JavaScript" />
+              <PackageReference Include="Aspire.Hosting.Python" />
+            </ItemGroup></Project>
+            """);
+        Assert.Equal("Required AppHost tools not found on PATH: npm, python3.", ChallengeGrader.MissingLanguageTool(path, tool => tool == "node"));
+        Assert.Null(ChallengeGrader.MissingLanguageTool(path, tool => tool is "node" or "npm" or "python"));
+    }
+
+    [Fact]
+    public void DriftEvidenceExcludesInfrastructureFailures()
+    {
+        var build = new tool::AspireAcademy.Grader.Runner.CheckResult("builds", "Builds", true, null, null);
+        var failure = new tool::AspireAcademy.Grader.Runner.CheckResult("checks", "Checks", false, "Unexpected result", null);
+        Assert.True(new Verifier.Outcome("c", "solution", true, new("c", [build, failure])).IsGradingDeviation);
+        Assert.False(new Verifier.Outcome("c", "solution", true, new("c", [build, failure with { InfrastructureFailure = true }])).IsGradingDeviation);
+        Assert.False(new Verifier.Outcome("c", "solution", true, new("c", [build, failure with { Id = "preflight" }])).IsGradingDeviation);
     }
 
     static string Write(string dir, string name, string xml)
@@ -388,6 +468,22 @@ public class ChallengeVerificationTests
     {
         var challenge = Catalog.Load(Repo.Curriculum).FindChallenge(id)!;
         var outcomes = await Verifier.VerifyAsync(challenge);
+        if (Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_DRIFT_RESULTS") is { Length: > 0 } evidence)
+        {
+            foreach (var deviation in outcomes.Where(o => o.IsGradingDeviation))
+            {
+                var line = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    kind = "grading-deviation",
+                    challenge = deviation.Challenge,
+                    variant = deviation.Variant,
+                    expectedPass = deviation.ExpectedPass,
+                    expectedFailures = deviation.MustFail,
+                    actualFailures = deviation.Report.Results.Where(r => !r.Passed && !r.Skipped).Select(r => r.Id),
+                });
+                await File.AppendAllTextAsync(evidence, line + Environment.NewLine);
+            }
+        }
         Assert.All(outcomes, o => Assert.True(o.Ok,
             $"{o.Variant} expected {(o.ExpectedPass ? "pass" : "fail")}: {string.Join("; ", o.Report.Results.Select(r => $"{r.Id}={r.Passed} {r.Message}"))}"));
     }

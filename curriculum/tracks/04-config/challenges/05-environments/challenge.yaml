@@ -24,6 +24,7 @@ wrongFails:
   misplaced-override: [environment-behavior]
   shared-override: [environment-behavior]
   profile-still-development: [environment-behavior]
+  staging-catalog-misconfigured: [environment-behavior]
 parameters:
   store-name: Bazaar Release Candidate
 checks:
@@ -47,8 +48,8 @@ checks:
     to: catalogdb
     hint: Staging changes the setting, not which database stores the catalog.
   - id: environment-behavior
-    name: The same storefront renders an environment-specific label and loads the catalog
+    name: Development keeps its label and Staging serves the storefront with real catalog data
     type: tests
     path: Bazaar.EnvironmentChecks/Bazaar.EnvironmentChecks.csproj
     minTests: 2
-    hint: Check which environment the AppHost launch profile selects and which project owns the settings.
+    hint: Check the profile and AppHost settings, then confirm the Staging storefront loads products from PostgreSQL.

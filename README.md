@@ -13,7 +13,7 @@
 
 `aspire-academy` is a .NET tool that hands out challenges, grades them locally and runs an MCP server so your own AI client can tutor you.
 
-Every track works on Bazaar. Basics, operate and integrations run in order in one folder. Tracks 4-11 each start from a copy of the integrations end state in a sibling folder (`bazaar-config`, `bazaar-ai`, ...), so you can take them in any order and nothing you did is lost. The capstone has its own starter.
+Every track works on Bazaar. Challenges in a track build on each other in one folder. A new track starts in a sibling folder (`bazaar-operate`, `bazaar-ai`, ...) from a copy of Bazaar prepared for that track, and your previous folder stays as it was. Take basics, operate and integrations in order; tracks 4-11 start from a Bazaar that already has Postgres, Redis and RabbitMQ, so take them in any order. The capstone has its own starter.
 
 You need the .NET 10 SDK and the [Aspire CLI](https://aspire.dev/get-started/install-cli/). From track 3 on you also need a container runtime (Docker or Podman). Polyglot needs Node.js and Python. No track needs a cloud account or a paid model API key.
 
@@ -34,7 +34,7 @@ aspire-academy hint                       # stuck? one hint at a time
 
 `aspire-academy mcp` is a stdio MCP server. It gives your AI client the current task and lesson, hints one at a time, the grader, your progress and the matching aspire.dev links, and it can start a challenge for you. The server never calls a model itself.
 
-The server finds your workspace from the folder your client starts it in, or else the last workspace you started, so one global config is enough.
+`get_task` shows the workspace path, how the server found it, and the current challenge without running anything. If it shows a last-started workspace rather than the launch folder, `run_check` needs that absolute path as its `workspace` argument.
 
 **GitHub Copilot CLI** (tested): add it to `~/.copilot/mcp-config.json`, or run `/mcp add` in a session.
 

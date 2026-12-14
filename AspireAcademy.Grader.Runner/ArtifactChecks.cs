@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Eventing;
@@ -13,6 +14,50 @@ namespace AspireAcademy.Grader.Runner;
 
 public static class ArtifactChecks
 {
+    public static string DescribeFailure(Exception error, IEnumerable<string> secrets)
+    {
+        var known = secrets.Where(s => !string.IsNullOrEmpty(s)).Distinct().OrderByDescending(s => s.Length).ToArray();
+        var messages = new List<string>();
+        Visit(error);
+        var text = string.Join("; ", messages.Distinct().Take(8));
+        return text.Length <= 800 ? text : text[..800] + "…";
+
+        void Visit(Exception ex)
+        {
+            if (ex is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.Flatten().InnerExceptions) Visit(inner);
+                return;
+            }
+            if (messages.Count >= 12) return;
+            var message = ex.Message.ReplaceLineEndings(" ");
+            foreach (var secret in known)
+            {
+                message = message.Replace(secret, "[redacted]", StringComparison.Ordinal)
+                    .Replace(Uri.EscapeDataString(secret), "[redacted]", StringComparison.Ordinal);
+            }
+            message = Regex.Replace(message, @"(?i)(://)[^/\s@]+@", "$1[redacted]@");
+            message = Regex.Replace(message, """(?i)(\b(?:password|passwd|secret|token|key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^;\s,]+)""", "$1[redacted]");
+            messages.Add(message.Length switch { 0 => ex.GetType().Name, > 350 => message[..350] + "…", _ => message });
+            if (ex.InnerException is { } cause) Visit(cause);
+        }
+    }
+
+    public static IEnumerable<string> ReadComposeSecrets(string output, string environment)
+    {
+        try
+        {
+            return Directory.Exists(output) ? Directory.EnumerateFiles(output, $".env.{environment}", SearchOption.AllDirectories)
+                .SelectMany(File.ReadLines)
+                .Select(line => line.Split('=', 2))
+                .Where(pair => pair.Length == 2 && Regex.IsMatch(pair[0], "password|secret|token|key|connection", RegexOptions.IgnoreCase))
+                .Select(pair => pair[1].Trim().Trim('"', '\''))
+                .ToArray() : [];
+        }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
+    }
+
     public static async Task RunPipelineAsync(DistributedApplication app, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext, CancellationToken ct)
     {
         var services = app.Services;
@@ -146,26 +191,75 @@ public static class ArtifactChecks
     public static async Task<(int ExitCode, string Output)> ComposeAsync(string composeFile, string envName, string project, CancellationToken ct, params string[] args)
     {
         var directory = Path.GetDirectoryName(composeFile)!;
+        return await DockerAsync(directory, ComposeArguments(composeFile, envName, project).Concat(args), ct);
+    }
+
+    public static List<string> ComposeArguments(string composeFile, string envName, string project)
+    {
+        var directory = Path.GetDirectoryName(composeFile)!;
         var files = new List<string> { "compose", "-p", project, "-f", composeFile };
         if (Path.Combine(directory, $".env.{envName}") is { } envFile && File.Exists(envFile))
         {
             files.AddRange(["--env-file", envFile]);
         }
-        return await DockerAsync(directory, files.Concat(args), ct);
+        return files;
     }
 
-    public static async Task RemoveImagesAsync(string output, CancellationToken ct, string[] images)
+    public static string DockerCommand(IEnumerable<string> args, string executable = "docker") =>
+        executable + " " + string.Join(' ', args.Select(a => a.All(c => char.IsAsciiLetterOrDigit(c) || "-_:./".Contains(c))
+            ? a : "'" + a.Replace("'", "'\\''") + "'"));
+
+    public static void RecordComposeCleanupFailure(RunnerReport report, string output, string project, string envName, string? composeFile)
+    {
+        report.PreserveScratch = true;
+        var command = composeFile is null ? DockerCommand(["compose", "-p", project, "down", "-v"]) :
+            DockerCommand(ComposeArguments(composeFile, envName, project).Concat(["down", "-v", "--rmi", "local"]));
+        report.Results.Add(new("cleanup", "Tear down the Compose project", false,
+            $"Docker couldn't tear down grading project '{project}'. Files preserved at '{output}'. Run: {command}", null));
+    }
+
+    public static async Task<bool> IsComposeProjectEmptyAsync(string workingDirectory, string project, CancellationToken ct)
+    {
+        var filter = $"label=com.docker.compose.project={project}";
+        foreach (var command in new[] { new[] { "ps", "-aq" }, ["network", "ls", "-q"], ["volume", "ls", "-q"] })
+        {
+            var (exit, output) = await DockerAsync(workingDirectory, command.Concat(["--filter", filter]), ct);
+            if (exit != 0 || output.Length != 0) return false;
+        }
+        return true;
+    }
+
+    public static async Task<int> RemoveImagesAsync(string output, CancellationToken ct, string[] images)
     {
         var directory = Directory.Exists(output) ? output : Path.GetDirectoryName(output)!;
         if (Directory.Exists(directory))
         {
-            await DockerAsync(directory, new[] { "image", "rm" }.Concat(images), ct);
+            var (exit, existing) = await DockerAsync(directory, ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], ct);
+            if (exit != 0) return exit;
+            var names = existing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+            var owned = images.Where(names.Contains).ToList();
+            return owned.Count == 0 ? 0 : (await DockerAsync(directory, new[] { "image", "rm" }.Concat(owned), ct)).ExitCode;
+        }
+        return -1;
+    }
+
+    public static async Task RemoveVolumesAsync(string runtime, string scratch, List<string> volumes, CancellationToken ct)
+    {
+        while (true)
+        {
+            var (exit, existing) = await DockerAsync(scratch, ["volume", "ls", "--format", "{{.Name}}"], ct, runtime);
+            if (exit != 0) throw new InvalidOperationException();
+            var names = existing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+            var owned = volumes.Where(names.Contains).ToList();
+            if (owned.Count == 0 || (await DockerAsync(scratch, new[] { "volume", "rm" }.Concat(owned), ct, runtime)).ExitCode == 0)
+                return;
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
         }
     }
 
-    static async Task<(int ExitCode, string Output)> DockerAsync(string directory, IEnumerable<string> args, CancellationToken ct)
+    static async Task<(int ExitCode, string Output)> DockerAsync(string directory, IEnumerable<string> args, CancellationToken ct, string executable = "docker")
     {
-        var start = new ProcessStartInfo("docker")
+        var start = new ProcessStartInfo(executable)
         {
             WorkingDirectory = directory,
             RedirectStandardOutput = true,

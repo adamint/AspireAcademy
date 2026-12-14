@@ -11,6 +11,6 @@ static class SupplierRetry
             options.Retry.MaxRetryAttempts = int.MaxValue;
             options.Retry.DisableForUnsafeHttpMethods();
             options.Retry.DelayGenerator = args => new ValueTask<TimeSpan?>(TimeSpan.FromMilliseconds(
-                220 * Math.Pow(2, args.AttemptNumber) * (0.9 + Random.Shared.NextDouble() * 0.2)));
+                220 * Math.Pow(2, args.AttemptNumber) * (0.78 + Random.Shared.NextDouble() * 0.44)));
         });
 }

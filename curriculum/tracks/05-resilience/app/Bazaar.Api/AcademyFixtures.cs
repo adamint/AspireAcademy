@@ -6,9 +6,13 @@ using RabbitMQ.Client;
 
 static class AcademyFixtures
 {
-    public static void AddAcademyFixtures(this WebApplicationBuilder builder) =>
+    public static void AddAcademyFixtures(this WebApplicationBuilder builder)
+    {
         builder.Services.AddHttpClient("academy-loopback")
             .RemoveAllResilienceHandlers();
+        builder.Services.AddSupplierClient("academy-supplier-control")
+            .RemoveAllResilienceHandlers();
+    }
 
     public static void MapAcademyFixtures(this WebApplication app)
     {
@@ -39,6 +43,7 @@ static class AcademyFixtures
             int productId, int quantity, [FromServices] OrderStatusStore orders, CancellationToken ct) =>
             await orders.FindLatestAsync(productId, quantity, ct) is { } order ? Results.Ok(order) : Results.NotFound());
         app.MapPost("/development/orders/recent/{productId:int}/{quantity:int}/replay", ReplayOrderAsync);
+        app.MapPost("/development/supplier/retry-sample", SampleRetrySpacingAsync);
         app.MapGet("/development/orders/count/{productId:int}/{quantity:int}", async (
             int productId, int quantity, [FromServices] NpgsqlDataSource dataSource, CancellationToken ct) =>
         {
@@ -107,6 +112,33 @@ static class AcademyFixtures
         });
     }
 
+    private static async Task<IResult> SampleRetrySpacingAsync(HttpContext context, IHttpClientFactory clients,
+        CancellationToken ct)
+    {
+        const int trials = 12;
+        using var supplier = clients.CreateClient("academy-supplier-control");
+        using var api = LoopbackClient(context, clients);
+        var secondRetryGaps = new List<long>(trials);
+
+        for (var trial = 0; trial < trials; trial++)
+        {
+            using var fault = await supplier.PostAsJsonAsync("/faults", new { mode = "flaky", failFirst = 2 }, ct);
+            fault.EnsureSuccessStatusCode();
+            using var stock = await api.GetAsync("/supplier/stock", ct);
+            var stats = await supplier.GetFromJsonAsync<SupplierStats>("/faults/stats", ct);
+            if (stock.IsSuccessStatusCode && stats?.TimestampsMs is [_, var firstRetry, var secondRetry])
+            {
+                secondRetryGaps.Add(secondRetry - firstRetry);
+            }
+        }
+
+        secondRetryGaps.Sort();
+        // Ignore the extremes so one scheduling spike on either end doesn't count as jitter.
+        var spreadMs = secondRetryGaps.Count < 4 ? 0 : secondRetryGaps[^2] - secondRetryGaps[1];
+        return Results.Ok(new { trials = secondRetryGaps.Count, spreadMs,
+            jitterObserved = secondRetryGaps.Count == trials && spreadMs >= 45 });
+    }
+
     private static async Task<IResult> ReplayOrderAsync(int productId, int quantity,
         [FromServices] OrderStatusStore orders, [FromServices] IConnection connection, CancellationToken ct)
     {
@@ -141,4 +173,5 @@ static class AcademyFixtures
 
     private sealed record PriceChange(decimal Price);
     private sealed record OrderReply(Guid OrderId);
+    private sealed record SupplierStats(long[] TimestampsMs);
 }

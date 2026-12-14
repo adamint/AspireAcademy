@@ -32,6 +32,21 @@ public class SyncTests : IDisposable
     Academy CreateAcademy() =>
         new(Catalog.Load(Repo.Curriculum), home, new AcademyApi(new HttpClient(new FakeApi(this))));
 
+    static Credentials Account(string login = "ada", string subject = "github:1", string? generation = null, string signature = "dA")
+    {
+        var claims = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            sub = subject,
+            account_generation = generation ?? "11111111111111111111111111111111",
+        });
+        return new Credentials
+        {
+            Api = "http://api.test",
+            Login = login,
+            Token = $"e30.{System.Buffers.Text.Base64Url.EncodeToString(claims)}.{signature}",
+        };
+    }
+
     sealed class FakeApi(SyncTests test) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -75,7 +90,7 @@ public class SyncTests : IDisposable
         PassLocally("basics-add-apphost", "basics-service-defaults");
 
         serverDown = true;
-        var failed = await academy.LoginAsync(new Credentials { Api = "http://api.test", Token = "t", Login = "ada" });
+        var failed = await academy.LoginAsync(Account());
         Assert.Contains("will retry next time", failed);
         Assert.Empty(LocalProgress.Load().SyncedByAccount);
 
@@ -92,7 +107,7 @@ public class SyncTests : IDisposable
     public async Task RejectedItemDoesNotBlockLaterStoredPasses()
     {
         PassLocally("retired-challenge", "basics-add-apphost");
-        new Credentials { Api = "http://api.test", Token = "t", Login = "ada" }.Save();
+        Account().Save();
         respond = request => request.RequestUri!.AbsolutePath.Contains("retired-challenge")
             ? HttpStatusCode.NotFound : HttpStatusCode.OK;
 
@@ -110,11 +125,13 @@ public class SyncTests : IDisposable
     public async Task SyncFinishingAfterLoginOnlyMarksTheOriginalAccount()
     {
         PassLocally("basics-add-apphost");
-        new Credentials { Api = "http://api.test", Token = "one", Login = "ada" }.Save();
+        var first = Account();
+        var second = Account("grace", "github:2");
+        first.Save();
         respond = _ =>
         {
             Academy.Logout();
-            new Credentials { Api = "http://api.test", Token = "two", Login = "grace" }.Save();
+            second.Save();
             return HttpStatusCode.OK;
         };
         var academy = CreateAcademy();
@@ -123,7 +140,32 @@ public class SyncTests : IDisposable
         respond = null;
         Assert.Contains("to grace", await academy.SyncAsync());
         Assert.Null(await academy.SyncAsync());
-        Assert.Equal(["one", "two"], tokens);
+        Assert.Equal([first.Token, second.Token], tokens);
+    }
+
+    [Fact]
+    public async Task RecreatedAccountSyncsAgainButARenamedAccountDoesNot()
+    {
+        PassLocally("basics-add-apphost");
+        var academy = CreateAcademy();
+        await academy.LoginAsync(Account());
+
+        await academy.LoginAsync(Account(login: "ada-renamed", signature: "bmV3"));
+        Assert.Single(posted);
+
+        await academy.LoginAsync(Account(login: "ada-renamed", generation: "22222222222222222222222222222222"));
+        Assert.Equal(2, posted.Count);
+        Assert.Null(await academy.SyncAsync());
+    }
+
+    [Fact]
+    public async Task TokenWithoutAccountClaimsRequiresSigningInAgain()
+    {
+        PassLocally("basics-add-apphost");
+        new Credentials { Api = "http://api.test", Token = "e30.e30.dA", Login = "ada" }.Save();
+
+        Assert.Contains("login` again", await CreateAcademy().SyncAsync());
+        Assert.Empty(posted);
     }
 
     [Fact]
@@ -131,7 +173,7 @@ public class SyncTests : IDisposable
     {
         File.WriteAllText(Path.Combine(home, "progress.json"),
             """{"passed":{"basics-add-apphost":"2026-12-14T00:00:00Z"},"synced":["basics-add-apphost"]}""");
-        new Credentials { Api = "http://api.test", Token = "t", Login = "ada" }.Save();
+        Account().Save();
         var academy = CreateAcademy();
 
         Assert.Contains("Challenges passed: 1/", academy.Status());

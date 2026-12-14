@@ -7,6 +7,8 @@ challenge: resilience-idempotency
 
 Send the same `Idempotency-Key` and order twice. Bazaar returns two order IDs. Fix `OrderIdempotency.cs` so a retry returns the original ID, including across an API restart. Reusing the key with a different payload must fail rather than accepting the wrong order.
 
+The key is optional. A valid order without one still returns 202, but the client can't safely replay it. A key doesn't make a missing product or a nonpositive quantity valid.
+
 ### Store the decision with the write
 
 The key names the caller's intent, not the transport attempt. Two identical payloads with distinct keys might be two intentional orders. Two calls with the same key and different payloads are a conflict, not a cache hit. In a multi-tenant API, scope the unique key to the authenticated caller and the operation, and choose a retention window that covers expected retries. Bazaar has one order namespace.

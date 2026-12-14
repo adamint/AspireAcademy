@@ -116,11 +116,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
-export function getProfile(): Promise<ProfileState> {
+export function getProfile(refresh = false): Promise<ProfileState> {
   const token = getToken();
   if (!token) return Promise.resolve({ kind: 'signed-out' });
-  if (profileRequest?.token !== token) {
-    const result = api<Profile>('/api/me').then(
+  if (refresh || profileRequest?.token !== token) {
+    const result = api<Profile>('/api/me', { cache: 'no-store' }).then(
       (profile): ProfileState => ({ kind: 'signed-in', profile }),
       (error): ProfileState => ({
         kind: error instanceof ApiError && error.status === 401 ? 'expired' : 'unavailable',
@@ -129,6 +129,18 @@ export function getProfile(): Promise<ProfileState> {
     profileRequest = { token, result };
   }
   return profileRequest.result;
+}
+
+export async function completeLesson(key: string) {
+  const token = getToken();
+  const result = await api<{ xp: number; newAchievements: string[]; profile: Profile }>(
+    `/api/me/lessons/${key}/complete`, { method: 'POST' },
+  );
+  if (token && getToken() === token) {
+    profileRequest = { token, result: Promise.resolve({ kind: 'signed-in', profile: result.profile }) };
+    window.dispatchEvent(new Event(accountChange));
+  }
+  return result;
 }
 
 export async function paintAccountLinks() {

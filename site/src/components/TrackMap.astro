@@ -3,19 +3,18 @@ import { trackHref, trackLabel, trackReady, tracks } from '../lib/curriculum';
 
 const groups = [
   { title: 'Start here', description: 'Basics → Operate → Integrations', tracks: tracks.filter((t) => t.order <= 3) },
-  { title: 'Branch from Integrations', tracks: tracks.filter((t) => t.order > 3 && t.id !== 'capstone') },
-  { title: 'Bring it together', description: 'The capstone has its own starter.', tracks: tracks.filter((t) => t.id === 'capstone') },
+  { title: 'Branch out after Integrations', tracks: tracks.filter((t) => t.order > 3 && t.id !== 'capstone') },
+  { title: 'Bring it together', tracks: tracks.filter((t) => t.id === 'capstone') },
 ];
 ---
 
 <section class="track-map" aria-labelledby="track-map-heading">
   <h2 id="track-map-heading">Track map</h2>
+  <p>Each track starts from a prepared copy of Bazaar for that track. Use the <code>cd</code> command <code>aspire-academy start</code> prints. Your previous folder stays as it was.</p>
   {groups.filter((group) => group.tracks.length).map((group) => (
     <div class="map-group">
       <h3>{group.title}</h3>
-      {group.description
-        ? <p>{group.description}</p>
-        : <p>Each branch starts from a copy of the Integrations end state in a sibling folder. Use the <code>cd</code> command <code>aspire-academy start</code> prints. Your edits stay in the old workspace.</p>}
+      {group.description && <p>{group.description}</p>}
       <ul class="map-tracks" role="list">
         {group.tracks.map((track) => (
           <li class="map-card">

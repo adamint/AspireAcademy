@@ -185,6 +185,11 @@ public static partial class ChallengeGrader
         {
             report.Warnings.Add(warning);
         }
+        if (!quick && MissingLanguageTool(appHost.ProjectPath) is { } prerequisite)
+        {
+            results.Add(new("preflight", "Language tools", false, prerequisite, null));
+            return report;
+        }
 
         // The CLI and the MCP server share one check project per AppHost, so only one check runs at a time.
         await using var checkLock = await LockCheckProjectAsync(appHost, () => progress?.Invoke("Waiting for another check of this AppHost to finish..."), ct);
@@ -230,8 +235,9 @@ public static partial class ChallengeGrader
                 await JsonSerializer.SerializeAsync(stream, request, RunnerJson.Options, ct);
             }
             progress?.Invoke(!quick && challenge.Checks.Any(c => c.IsRuntime) ? "Checking the model, then starting the app..." : "Running checks...");
-            var run = await RunProcessAsync("dotnet", checkDir, ["run", "--no-build", "--project", "Check.csproj", "--", requestPath, resultsPath], RunTimeout, ct,
-                cancellationPath, TimeSpan.FromSeconds(challenge.Mode == CheckModes.Deploy ? 48 : 5));
+            var checker = Path.Combine(checkDir, "bin", "Debug", "net10.0", "Check.dll");
+            var run = await RunProcessAsync("dotnet", checkDir, [checker, requestPath, resultsPath], RunTimeout, ct,
+                cancellationPath, TimeSpan.FromSeconds(challenge.Mode == CheckModes.Deploy ? 48 : 35));
             if (!File.Exists(resultsPath))
             {
                 results.Add(new("loads", "The AppHost loads", false, run.ExitCode == -1 ? "The grader timed out loading or running the app." : "The grader didn't get results from the AppHost.",
@@ -247,6 +253,15 @@ public static partial class ChallengeGrader
                 report.Timings.Start = runner.Start;
                 report.Timings.Runtime = runner.Runtime;
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (File.Exists(resultsPath) && JsonSerializer.Deserialize<RunnerReport>(await File.ReadAllTextAsync(resultsPath), RunnerJson.Options) is { } interrupted)
+            {
+                foreach (var cleanupMessage in interrupted.Warnings.Concat(interrupted.Results.Where(r => r.Id == "cleanup").Select(r => r.Message!)))
+                    progress?.Invoke(cleanupMessage);
+            }
+            throw;
         }
         finally
         {
@@ -282,8 +297,27 @@ public static partial class ChallengeGrader
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return null;
+            return "The `aspire` CLI was not found on PATH. Install it to run and troubleshoot the AppHost.";
         }
+    }
+
+    public static string? MissingLanguageTool(string appHostProject, Func<string, bool>? installed = null)
+    {
+        installed ??= executable => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Any(dir => dir.Length != 0 && (File.Exists(Path.Combine(dir, executable)) ||
+                OperatingSystem.IsWindows() && new[] { ".exe", ".cmd", ".bat" }.Any(ext => File.Exists(Path.Combine(dir, executable + ext)))));
+        var packages = XDocument.Load(appHostProject).Descendants("PackageReference")
+            .Select(e => (string?)e.Attribute("Include")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = new List<string>();
+        if (packages.Contains("Aspire.Hosting.JavaScript") || packages.Contains("Aspire.Hosting.NodeJs"))
+        {
+            missing.AddRange(new[] { "node", "npm" }.Where(tool => !installed(tool)));
+        }
+        if (packages.Contains("Aspire.Hosting.Python") && !installed("python3") && !installed("python"))
+        {
+            missing.Add("python3");
+        }
+        return missing.Count == 0 ? null : $"Required AppHost tools not found on PATH: {string.Join(", ", missing)}.";
     }
 
     [GeneratedRegex(@"(?<!\d)\d+\.\d+\.\d+(?!\d)")]

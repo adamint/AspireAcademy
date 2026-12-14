@@ -52,8 +52,12 @@ jobs:
 
       - name: Install the package into an empty tool path
         run: |
-          dotnet tool install AspireAcademy.Tool --tool-path "$RUNNER_TEMP/tool" --add-source artifacts \
-            --version "${{ steps.version.outputs.version }}"
+          # Only the package just built: a NuGet.config that clears every other source.
+          mkdir -p "$RUNNER_TEMP/feed"
+          printf '<configuration><packageSources><clear /><add key="built" value="%s" /></packageSources></configuration>' \
+            "$GITHUB_WORKSPACE/artifacts" > "$RUNNER_TEMP/feed/NuGet.config"
+          dotnet tool install AspireAcademy.Tool --tool-path "$RUNNER_TEMP/tool" \
+            --configfile "$RUNNER_TEMP/feed/NuGet.config" --version "${{ steps.version.outputs.version }}"
           echo "$RUNNER_TEMP/tool" >> "$GITHUB_PATH"
 
       - name: Smoke test the installed tool
@@ -62,9 +66,9 @@ jobs:
           ASPIRE_ACADEMY_API: http://127.0.0.1:9
         run: |
           set -euo pipefail
-          aspire-academy list | grep -q add-apphost
+          aspire-academy list | grep -qw basics-add-apphost
           workspace="$RUNNER_TEMP/bazaar"
-          aspire-academy start add-apphost --dir "$workspace"
+          aspire-academy start basics-add-apphost --dir "$workspace"
           # The starter has no AppHost yet, so check has to fail, and say why.
           if (cd "$workspace" && aspire-academy check) > check.log 2>&1; then
             cat check.log; echo "::error::check passed on the starter"; exit 1

@@ -21,6 +21,7 @@ public static class CheckRunner
 
         using var cancel = new CancellationTokenSource();
         using var quit = new CancellationTokenSource();
+        Console.CancelKeyPress += Cancel;
         var watcher = WatchCancellationAsync(request.CancellationPath, cancel, quit.Token);
         try
         {
@@ -34,15 +35,25 @@ public static class CheckRunner
             var builderTime = clock.Elapsed;
 
             var report = new RunnerReport();
-            await EvaluateAsync(builder, request, report, cancel.Token);
-            report.Model += builderTime;
-            await File.WriteAllTextAsync(resultsPath, JsonSerializer.Serialize(report, RunnerJson.Options));
+            try { await EvaluateAsync(builder, request, report, cancel.Token); }
+            finally
+            {
+                report.Model += builderTime;
+                await File.WriteAllTextAsync(resultsPath, JsonSerializer.Serialize(report, RunnerJson.Options));
+            }
             return 0;
         }
         finally
         {
+            Console.CancelKeyPress -= Cancel;
             await quit.CancelAsync();
             await watcher;
+        }
+
+        void Cancel(object? sender, ConsoleCancelEventArgs args)
+        {
+            args.Cancel = true;
+            _ = cancel.CancelAsync();
         }
     }
 
@@ -106,7 +117,7 @@ public static class CheckRunner
         }
         finally
         {
-            if (Directory.Exists(scratch))
+            if (!report.PreserveScratch && Directory.Exists(scratch))
             {
                 Directory.Delete(scratch, recursive: true);
             }
@@ -173,7 +184,8 @@ public static class CheckRunner
         }
 
         report.Model = modelClock.Elapsed;
-        if (request.Quick || (!request.Verify && request.Mode != CheckModes.Publish && results.Any(r => !r.Passed)))
+        var modelFailed = results.Any(r => !r.Passed);
+        if (request.Quick || request.Mode != CheckModes.Publish && modelFailed)
         {
             results.AddRange(artifacts.Concat(runtimeChecks).Select(c => Assertions.Skip(c, request.Quick
                 ? "Skipped: quick check runs only model checks"
@@ -186,7 +198,9 @@ public static class CheckRunner
         }
         if (runtimeChecks.Count > 0 && request.Mode == CheckModes.Publish)
         {
-            results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, "Runtime checks can't run in publish mode.")));
+            results.AddRange(runtimeChecks.Select(c => modelFailed
+                ? Assertions.Skip(c, "Skipped: fix the model checks first")
+                : Assertions.Result(c, "Runtime checks can't run in publish mode.")));
         }
         if (!pipeline && (runtimeChecks.Count == 0 || request.Mode == CheckModes.Publish))
         {
@@ -196,63 +210,99 @@ public static class CheckRunner
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
         startup.CancelAfter(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
         var startClock = Stopwatch.StartNew();
-        if ((deploy || runtimeChecks.Count > 0 || model.Resources.OfType<ContainerResource>().Any()) &&
-            (deploy || !pipeline) && !await ContainerRuntimeAvailableAsync(deploy, startup.Token))
+        string? containerRuntime = null;
+        if (NeedsContainerRuntime(model, request.Mode))
         {
-            results.Add(new("preflight", "Container runtime", false,
-                deploy ? "Start Docker before running the deploy check." : "Start Docker or Podman before running the runtime checks.", null));
-            results.AddRange(artifacts.Concat(runtimeChecks).Select(c => Assertions.Skip(c, "Skipped: container runtime is unavailable")));
-            report.Start = startClock.Elapsed;
-            return;
+            (containerRuntime, var failure) = await ProbeContainerRuntimeAsync(deploy, startup.Token);
+            if (failure is not null)
+            {
+                results.Add(new("preflight", "Container runtime", false, failure, null));
+                results.AddRange(artifacts.Concat(runtimeChecks).Select(c => Assertions.Skip(c, "Skipped: container runtime is unavailable")));
+                report.Start = startClock.Elapsed;
+                return;
+            }
         }
 
         if (pipeline)
         {
             if (deploy)
             {
-                IsolateFromLearnerData(model, scratch, preserveVolumes: true);
+                IsolateFromLearnerData(model, scratch);
                 ConfigureDeployment(model, deploymentId);
             }
             startAllowed.TrySetResult();
             await EvaluatePipelineAsync(app, model, executionContext, deploy, deploymentId, output, artifacts, deploy ? runtimeChecks : [],
-                report, startClock, request.RuntimeTimeoutSeconds, startup.Token, ct);
+                report, startClock, request.RuntimeTimeoutSeconds, request.Parameters.Values, startup.Token, ct);
             return;
         }
 
-        IsolateFromLearnerData(model, scratch);
+        var volumes = IsolateFromLearnerData(model, scratch);
         try
         {
-            if (runtimeChecks.Any(c => c.Type == CheckTypes.Trace))
+            await RunChecksAsync();
+        }
+        finally
+        {
+            if (startAllowed.Task.IsCompletedSuccessfully && containerRuntime is not null && volumes.Count != 0)
             {
-                await traces.StartAsync(model, startup.Token);
+                try
+                {
+                    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                    await app.StopAsync(stop.Token);
+                }
+                catch (Exception)
+                {
+                    // DCP can still be releasing mounts after a stop timeout.
+                }
+                try
+                {
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    await ArtifactChecks.RemoveVolumesAsync(containerRuntime, scratch, volumes, cleanup.Token);
+                }
+                catch (Exception)
+                {
+                    report.Warnings.Add($"Couldn't remove the isolated volumes. Run: {ArtifactChecks.DockerCommand(new[] { "volume", "rm" }.Concat(volumes), containerRuntime)}");
+                }
             }
-            startAllowed.TrySetResult();
-            await app.StartAsync(startup.Token);
         }
-        catch (Exception ex)
-        {
-            results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, $"{StartupFailure(ex)} Run `aspire run` to see its logs.")));
-            report.Start = startClock.Elapsed;
-            return;
-        }
-        report.Start = startClock.Elapsed;
 
-        var runtimeClock = Stopwatch.StartNew();
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
-        foreach (var check in runtimeChecks)
+        async Task RunChecksAsync()
         {
-            ct.ThrowIfCancellationRequested();
-            results.Add(check.Type == CheckTypes.Trace
-                ? Assertions.Result(check, await traces.CheckAsync(check, cts.Token))
-                : await EvaluateRuntimeAsync(check, app, model, cts.Token));
+            try
+            {
+                if (runtimeChecks.Any(c => c.Type is CheckTypes.Trace or CheckTypes.Log))
+                {
+                    await traces.StartAsync(model, startup.Token);
+                }
+                startAllowed.TrySetResult();
+                await app.StartAsync(startup.Token);
+            }
+            catch (Exception ex)
+            {
+                results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, $"{StartupFailure(ex)} Run `aspire run` to see its logs.")
+                    with { InfrastructureFailure = true }));
+                report.Start = startClock.Elapsed;
+                return;
+            }
+            report.Start = startClock.Elapsed;
+
+            var runtimeClock = Stopwatch.StartNew();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
+            foreach (var check in runtimeChecks)
+            {
+                ct.ThrowIfCancellationRequested();
+                results.Add(check.Type is CheckTypes.Trace or CheckTypes.Log
+                    ? Assertions.Result(check, await traces.CheckAsync(check, cts.Token))
+                    : await EvaluateRuntimeAsync(check, app, model, cts.Token));
+            }
+            report.Runtime = runtimeClock.Elapsed;
         }
-        report.Runtime = runtimeClock.Elapsed;
     }
 
     static async Task EvaluatePipelineAsync(DistributedApplication app, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext,
         bool deploy, string deploymentId, string output, List<CheckSpec> artifacts, List<CheckSpec> runtime, RunnerReport report, Stopwatch startClock,
-        int runtimeTimeoutSeconds, CancellationToken startup, CancellationToken ct)
+        int runtimeTimeoutSeconds, IEnumerable<string> secrets, CancellationToken startup, CancellationToken ct)
     {
         var environments = model.Resources.OfType<IComputeEnvironmentResource>().ToList();
         var compose = environments.Where(e => e.GetType().FullName == "Aspire.Hosting.Docker.DockerComposeEnvironmentResource").ToList();
@@ -292,12 +342,13 @@ public static class CheckRunner
         catch (Exception ex)
         {
             report.Start = startClock.Elapsed;
-            var cause = ex.GetBaseException();
-            var origin = new StackTrace(cause).GetFrames().Select(f => f.GetMethod()?.DeclaringType)
-                .FirstOrDefault(t => t?.FullName?.StartsWith("Aspire.Hosting.", StringComparison.Ordinal) == true)?.Name;
-            var details = origin is null ? cause.GetType().Name : $"{cause.GetType().Name} in {origin}";
+            var environmentSecrets = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .Where(e => System.Text.RegularExpressions.Regex.IsMatch((string)e.Key, "secret|token|password|credential|key", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                .Select(e => (string)e.Value!);
+            var details = ArtifactChecks.DescribeFailure(ex, secrets.Concat(environmentSecrets).Concat(ArtifactChecks.ReadComposeSecrets(output, envName)));
             report.Results.AddRange(artifacts.Concat(runtime).Where(c => !report.Results.Any(r => r.Id == c.Id))
-                .Select(c => Assertions.Result(c, $"The {(deploy ? "deploy" : "publish")} pipeline failed ({details}). Run `aspire {(deploy ? "deploy" : "publish")}` for details.")));
+                .Select(c => Assertions.Result(c, $"The {(deploy ? "deploy" : "publish")} pipeline failed ({details}). Run `aspire {(deploy ? "deploy" : "publish")}` for details.")
+                    with { InfrastructureFailure = true }));
         }
         finally
         {
@@ -308,28 +359,31 @@ public static class CheckRunner
                 {
                     composeFile ??= FindCompose(output);
                     if (composeFile is not null &&
-                        (await ArtifactChecks.ComposeAsync(composeFile, envName, project!, cleanup.Token, "down", "-v", "--rmi", "local")).ExitCode != 0)
+                        (await ArtifactChecks.ComposeAsync(composeFile, envName, project!, cleanup.Token, "down", "-v", "--rmi", "local")).ExitCode != 0 &&
+                        !await ArtifactChecks.IsComposeProjectEmptyAsync(Path.GetDirectoryName(composeFile)!, project!, cleanup.Token))
                     {
                         throw new InvalidOperationException();
                     }
                 }
                 catch (Exception)
                 {
-                    report.Results.Add(new("cleanup", "Tear down the Compose project", false, $"Docker couldn't tear down grading project '{project}'.", null));
+                    ArtifactChecks.RecordComposeCleanupFailure(report, output, project!, envName, composeFile);
                 }
 
                 using var imageCleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var images = model.Resources.Where(r => r.RequiresImageBuild()).Select(r => $"{ImageName(deploymentId, r)}:latest").ToArray();
                 try
                 {
-                    var images = model.Resources.Where(r => r.RequiresImageBuild()).Select(r => $"{ImageName(deploymentId, r)}:latest").ToArray();
-                    if (images.Length > 0)
+                    if (images.Length > 0 && await ArtifactChecks.RemoveImagesAsync(output, imageCleanup.Token, images) != 0)
                     {
-                        await ArtifactChecks.RemoveImagesAsync(output, imageCleanup.Token, images);
+                        throw new InvalidOperationException();
                     }
                 }
                 catch (Exception)
                 {
-                    report.Warnings.Add($"Couldn't remove the local grading images with prefix 'aa-{deploymentId}-'.");
+                    report.PreserveScratch = true;
+                    var command = ArtifactChecks.DockerCommand(new[] { "image", "rm" }.Concat(images));
+                    report.Warnings.Add($"Couldn't remove all local grading images. Files preserved at '{output}'. Run: {command}");
                 }
             }
         }
@@ -413,7 +467,12 @@ public static class CheckRunner
         return await PollHttpAsync(client, check, ct);
     }
 
-    static async Task<bool> ContainerRuntimeAvailableAsync(bool dockerOnly, CancellationToken ct)
+    public static bool NeedsContainerRuntime(DistributedApplicationModel model, string mode) =>
+        mode == CheckModes.Deploy || (mode == CheckModes.Publish
+            ? model.Resources.Any(r => r.RequiresImageBuild())
+            : model.Resources.OfType<ContainerResource>().Any());
+
+    static async Task<(string? Runtime, string? Failure)> ProbeContainerRuntimeAsync(bool dockerOnly, CancellationToken ct)
     {
         var runtimes = dockerOnly ? new[] { "docker" }
             : Environment.GetEnvironmentVariable("ASPIRE_CONTAINER_RUNTIME") switch
@@ -422,10 +481,11 @@ public static class CheckRunner
                 "podman" => ["podman"],
                 _ => ["docker", "podman"],
             };
+        var failures = new List<string>();
         foreach (var runtime in runtimes)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
                 using var process = Process.Start(new ProcessStartInfo(runtime, "info")
@@ -440,8 +500,9 @@ public static class CheckRunner
                     await Task.WhenAll(output, error);
                     if (process.ExitCode == 0)
                     {
-                        return true;
+                        return (runtime, null);
                     }
+                    failures.Add($"`{runtime} info` exited with code {process.ExitCode}");
                 }
                 catch (OperationCanceledException)
                 {
@@ -449,13 +510,16 @@ public static class CheckRunner
                     {
                         process.Kill(entireProcessTree: true);
                     }
+                    ct.ThrowIfCancellationRequested();
+                    failures.Add($"`{runtime} info` timed out after 15s");
                 }
             }
             catch (System.ComponentModel.Win32Exception)
             {
+                failures.Add($"`{runtime} info` could not start");
             }
         }
-        return false;
+        return (null, $"{string.Join("; ", failures)}. Start the container runtime and try again.");
     }
 
     static string ImageName(string deploymentId, IResource resource) => $"aa-{deploymentId}-{resource.Name.ToLowerInvariant()}";
@@ -502,8 +566,9 @@ public static class CheckRunner
     // The model checks above already saw the learner's persistent lifetimes and data volumes. For the run, every
     // container is session-scoped and gets fresh storage, so a check never reads data you changed in pgweb, and
     // nothing is left running after it.
-    public static void IsolateFromLearnerData(DistributedApplicationModel model, string? scratch = null, bool preserveVolumes = false)
+    public static List<string> IsolateFromLearnerData(DistributedApplicationModel model, string? scratch = null)
     {
+        var volumes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var resource in model.Resources.OfType<ContainerResource>())
         {
             foreach (var lifetime in resource.Annotations.OfType<ContainerLifetimeAnnotation>().ToList())
@@ -515,10 +580,11 @@ public static class CheckRunner
                 .Where(m => m.Type == ContainerMountType.Volume && !string.IsNullOrEmpty(m.Source)).ToList())
             {
                 resource.Annotations.Remove(volume);
-                if (preserveVolumes)
+                if (!volumes.TryGetValue(volume.Source!, out var name))
                 {
-                    resource.Annotations.Add(new ContainerMountAnnotation($"aa-{Guid.NewGuid():N}", volume.Target, volume.Type, volume.IsReadOnly));
+                    volumes.Add(volume.Source!, name = $"aa-{Guid.NewGuid():N}");
                 }
+                resource.Annotations.Add(new ContainerMountAnnotation(name, volume.Target, volume.Type, volume.IsReadOnly));
             }
             foreach (var mount in resource.Annotations.OfType<ContainerMountAnnotation>().Where(m => m.Type == ContainerMountType.BindMount && !m.IsReadOnly).ToList())
             {
@@ -540,6 +606,7 @@ public static class CheckRunner
                 resource.Annotations.Add(new ContainerMountAnnotation(replacement, mount.Target, mount.Type, isReadOnly: false));
             }
         }
+        return [.. volumes.Values];
     }
 
     public static async Task<string?> RequestAsync(HttpClient client, CheckSpec check, CancellationToken ct)
@@ -560,8 +627,23 @@ public static class CheckRunner
             }
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        using var response = await client.SendAsync(request, ct);
-        var body = await response.Content.ReadAsStringAsync(ct);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        const int maxResponseBytes = 2 * 1024 * 1024;
+        if (response.Content.Headers.ContentLength > maxResponseBytes) return $"{label} returned a body larger than 2 MiB.";
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var received = new MemoryStream();
+        var buffer = new byte[8192];
+        for (int read; (read = await stream.ReadAsync(buffer, ct)) > 0;)
+        {
+            if (received.Length + read > maxResponseBytes) return $"{label} returned a body larger than 2 MiB.";
+            received.Write(buffer, 0, read);
+        }
+        received.Position = 0;
+        var encoding = response.Content.Headers.ContentType?.CharSet is { Length: > 0 } charset
+            ? System.Text.Encoding.GetEncoding(charset.Trim('"'))
+            : System.Text.Encoding.UTF8;
+        using var reader = new StreamReader(received, encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var body = await reader.ReadToEndAsync(ct);
         if (check.MaxSeconds is { } max && clock.Elapsed.TotalSeconds > max)
         {
             return $"{label} took {clock.Elapsed.TotalSeconds:0.0}s, expected at most {max:0.#}s.";
@@ -699,6 +781,8 @@ public static class CheckRunner
         var label = $"{check.Method ?? "GET"} {check.Path ?? "/"} on '{check.Resource}'";
         var late = $"{label} didn't answer in time.";
         var failure = late;
+        var method = (check.Method ?? "GET").ToUpperInvariant();
+        var retry = check.Within.HasValue && (check.RetryUnsafe || method is "GET" or "HEAD" or "OPTIONS" or "TRACE");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(window);
         while (clock.Elapsed < window && !deadline.IsCancellationRequested)
@@ -726,7 +810,7 @@ public static class CheckRunner
             {
                 failure = $"{label} couldn't connect or read the response.";
             }
-            if (check.Within is null || clock.Elapsed >= window)
+            if (!retry || clock.Elapsed >= window)
             {
                 break;
             }
@@ -762,22 +846,15 @@ public static class CheckRunner
             _ => check.Command,
         };
         var within = check.Within ?? 30;
-        if (command == KnownResourceCommands.StopCommand || command == KnownResourceCommands.RestartCommand)
-        {
-            try
-            {
-                await app.ResourceNotifications.WaitForResourceAsync(resource.Name, KnownResourceStates.Running, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return $"'{resource.Name}' didn't start before '{check.Command}' could run.";
-            }
-        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(within));
         var requiresReadiness = command == KnownResourceCommands.StartCommand || command == KnownResourceCommands.RestartCommand;
         try
         {
+            if (command == KnownResourceCommands.StopCommand || command == KnownResourceCommands.RestartCommand)
+            {
+                await app.ResourceNotifications.WaitForResourceAsync(resource.Name, KnownResourceStates.Running, deadline.Token);
+            }
             var previousStart = command == KnownResourceCommands.RestartCommand &&
                 app.ResourceNotifications.TryGetCurrentState(resource.Name, out var previous) ? previous.Snapshot.StartTimeStamp : null;
             var result = await app.Services.GetRequiredService<ResourceCommandService>()

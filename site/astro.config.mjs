@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import catppuccin from '@catppuccin/starlight';
 import { lessonSlug, tracks } from './src/lib/curriculum';
+import contentSecurityPolicy from './csp.mjs';
 
 export default defineConfig({
   site: 'https://learnaspire.dev',
@@ -27,5 +28,6 @@ export default defineConfig({
       },
       sidebar: tracks.flatMap((track) => track.lessons.map((lesson) => lessonSlug(track.id, lesson.id))),
     }),
+    contentSecurityPolicy(),
   ],
 });

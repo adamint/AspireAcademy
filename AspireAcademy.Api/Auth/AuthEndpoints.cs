@@ -11,15 +11,18 @@ public static class AuthEndpoints
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var auth = app.MapGroup("/auth").RequireRateLimiting(RateLimits.Auth);
-        var devLoginEnabled = app.ServiceProvider.GetRequiredService<IHostEnvironment>().IsDevelopment() &&
-            app.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("Auth:AllowDevLogin");
+        var configuration = app.ServiceProvider.GetRequiredService<IConfiguration>();
+        var environment = app.ServiceProvider.GetRequiredService<IHostEnvironment>();
+        var devLoginEnabled = environment.IsDevelopment() &&
+            configuration.GetValue<bool>("Auth:AllowDevLogin");
+        var callbackUrl = CallbackUrl(configuration["Auth:ApiOrigin"], environment.IsDevelopment());
 
-        auth.MapGet("/status", (GitHubClient github) => new { oauthConfigured = github.IsConfigured, devLoginEnabled });
+        auth.MapGet("/status", (GitHubClient github) => new { oauthConfigured = github.IsConfigured && callbackUrl is not null, devLoginEnabled });
 
         // Site sign-in: /auth/github/start?returnTo=https://learnaspire.dev/... -> GitHub -> callback -> returnTo#token=...
-        auth.MapGet("/github/start", (string? returnTo, HttpRequest request, GitHubClient github, TokenService tokens, AllowedOrigins origins) =>
+        auth.MapGet("/github/start", (string? returnTo, GitHubClient github, TokenService tokens, AllowedOrigins origins) =>
         {
-            if (!github.IsConfigured)
+            if (!github.IsConfigured || callbackUrl is null)
             {
                 return Unavailable();
             }
@@ -27,10 +30,10 @@ public static class AuthEndpoints
             {
                 return Results.BadRequest(new { error = "returnTo must be a page on the site." });
             }
-            return Results.Redirect(github.AuthorizeUrl(CallbackUrl(request), tokens.CreateState(new Uri(returnTo).AbsoluteUri)));
+            return Results.Redirect(github.AuthorizeUrl(callbackUrl, tokens.CreateState(new Uri(returnTo).AbsoluteUri)));
         });
 
-        auth.MapGet("/github/callback", async (string? code, string? state, string? error, HttpRequest request, GitHubClient github, TokenService tokens, AllowedOrigins origins, IAcademyStore store, TimeProvider time, CancellationToken ct) =>
+        auth.MapGet("/github/callback", async (string? code, string? state, string? error, GitHubClient github, TokenService tokens, AllowedOrigins origins, IAcademyStore store, TimeProvider time, CancellationToken ct) =>
         {
             var returnTo = tokens.ReadState(state);
             if (returnTo is null || origins.GetAllowedOrigin(returnTo) is not { } origin)
@@ -41,7 +44,7 @@ public static class AuthEndpoints
             {
                 return SignInError(origin, ErrorCode(error));
             }
-            if (!github.IsConfigured)
+            if (!github.IsConfigured || callbackUrl is null)
             {
                 return SignInError(origin, "auth_unavailable");
             }
@@ -49,7 +52,7 @@ public static class AuthEndpoints
             GitHubUser gitHubUser;
             try
             {
-                var token = await github.ExchangeCodeAsync(code, CallbackUrl(request), ct);
+                var token = await github.ExchangeCodeAsync(code, callbackUrl, ct);
                 if (token.AccessToken is null)
                 {
                     return SignInError(origin, ErrorCode(token.Error));
@@ -128,7 +131,13 @@ public static class AuthEndpoints
         }
     }
 
-    static string CallbackUrl(HttpRequest request) => $"{request.Scheme}://{request.Host}/auth/github/callback";
+    static string? CallbackUrl(string? origin, bool development) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == "https" || (development && uri.Scheme == "http")) &&
+        uri.AbsolutePath == "/" && string.IsNullOrEmpty(uri.UserInfo) &&
+        string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment)
+            ? $"{uri.GetLeftPart(UriPartial.Authority)}/auth/github/callback"
+            : null;
 
     static IResult SignInError(string origin, string code) => Results.Redirect($"{origin}/signin/#error={code}");
 

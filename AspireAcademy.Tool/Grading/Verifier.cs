@@ -1,20 +1,25 @@
-using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using AspireAcademy.Grader.Runner;
 using AspireAcademy.Tool.Curriculum;
 using AspireAcademy.Tool.Workspace;
 
 namespace AspireAcademy.Tool.Grading;
 
 // Maintainer check: every reference solution passes and every deliberately wrong solution fails.
-public static partial class Verifier
+public static class Verifier
 {
     public sealed record Outcome(string Challenge, string Variant, bool ExpectedPass, GradeReport Report, IReadOnlyList<string>? MustFail = null)
     {
         // A wrong solution has to build and then fail a real challenge check, otherwise it isn't testing anything.
-        // With wrongFails in challenge.yaml, it has to fail exactly those checks and pass every other one, so an app that
-        // didn't start (which fails every runtime check) can't stand in for the bug the wrong solution was written for.
+        // A model failure can skip runtime checks. Skips are not evidence of failure.
+        public bool HasInfrastructureFailure => Report.Results.Any(r => !r.Passed && !r.Skipped &&
+            (r.InfrastructureFailure || r.Id is "apphost" or "builds" or "loads" or "preflight" or "cleanup"));
+
+        public bool IsGradingDeviation => !Ok && !HasInfrastructureFailure;
+
         public bool Ok => ExpectedPass
             ? Report.Passed
-            : !Report.Passed && Report.Results.Any(r => r.Id == "builds" && r.Passed)
+            : !Report.Passed && !HasInfrastructureFailure && Report.Results.Any(r => r.Id == "builds" && r.Passed)
                 && (MustFail is { Count: > 0 }
                     ? Report.Results.Where(r => !r.Passed && !r.Skipped).Select(r => r.Id).ToHashSet().SetEquals(MustFail)
                     : Report.Results.Any(r => r.Id is not ("apphost" or "builds" or "loads" or "preflight" or "cleanup") && !r.Passed && !r.Skipped));
@@ -61,7 +66,10 @@ public static partial class Verifier
             catch (InvalidProjectFileException) { appHosts = []; }
             try
             {
-                report = await ChallengeGrader.GradeAsync(challenge, dest, progress: null, ct, quick: false, verify: true);
+                report = await ChallengeGrader.GradeAsync(challenge, dest, message =>
+                {
+                    if (ct.IsCancellationRequested) log?.Invoke(message);
+                }, ct, quick: false, verify: true);
             }
             finally
             {
@@ -72,6 +80,7 @@ public static partial class Verifier
             }
             var outcome = new Outcome(challenge.Id, variant, expectedPass, report, mustFail);
             outcomes.Add(outcome);
+            foreach (var warning in report.Warnings) log?.Invoke(warning);
             var failures = string.Join("; ", report.Results.Where(r => !r.Passed).Select(r => $"{r.Id}: {r.Message}"));
             log?.Invoke($"{(outcome.Ok ? "ok  " : "BAD ")} {challenge.Id} {variant}: {(report.Passed ? "passed" : "failed")}{(failures.Length > 0 ? $" ({failures})" : "")}");
         }
@@ -83,15 +92,50 @@ public static partial class Verifier
         foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
             .Where(f => f.EndsWith(".csproj", StringComparison.Ordinal) || f.EndsWith(".props", StringComparison.Ordinal)))
         {
-            var text = File.ReadAllText(file);
-            var updated = AspirePackageVersion().Replace(text, m => $"{m.Groups[1].Value}{version}\"");
-            if (updated != text)
+            var doc = XDocument.Load(file, LoadOptions.PreserveWhitespace);
+            var changed = false;
+            foreach (var item in doc.Descendants().Prepend(doc.Root!))
             {
-                File.WriteAllText(file, updated);
+                var name = item.Name.LocalName;
+                if (name is "PackageReference" or "PackageVersion" &&
+                    (item.Attribute("Include") ?? item.Attribute("Update"))?.Value is { } package && IsVersionedAspirePackage(package))
+                {
+                    if (item.Attribute("Version") is { } attribute && !attribute.Value.Contains("$("))
+                    {
+                        attribute.Value = version;
+                        changed = true;
+                    }
+                    else if (item.Elements().FirstOrDefault(e => e.Name.LocalName == "Version") is { } element && !element.Value.Contains("$("))
+                    {
+                        element.Value = version;
+                        changed = true;
+                    }
+                }
+                if (name == "Project" && item.Attribute("Sdk") is { } sdk)
+                {
+                    var entries = sdk.Value.Split(';');
+                    var index = Array.FindIndex(entries, e => e.TrimStart().StartsWith("Aspire.AppHost.Sdk/", StringComparison.OrdinalIgnoreCase));
+                    if (index >= 0)
+                    {
+                        entries[index] = $"Aspire.AppHost.Sdk/{version}";
+                        sdk.Value = string.Join(';', entries);
+                        changed = true;
+                    }
+                }
+                if (name == "Sdk" && string.Equals((string?)item.Attribute("Name"), "Aspire.AppHost.Sdk", StringComparison.OrdinalIgnoreCase) &&
+                    item.Attribute("Version") is { } sdkVersion)
+                {
+                    sdkVersion.Value = version;
+                    changed = true;
+                }
             }
+            if (changed) File.WriteAllText(file, doc.ToString(SaveOptions.DisableFormatting));
         }
     }
 
-    [GeneratedRegex(@"(Include=""Aspire\.[^""]+""\s+Version="")[^""]+""")]
-    private static partial Regex AspirePackageVersion();
+    public static bool IsVersionedAspirePackage(string package) => VersionedFamilies.Any(f =>
+        string.Equals(package, f, StringComparison.OrdinalIgnoreCase) || package.StartsWith(f + ".", StringComparison.OrdinalIgnoreCase));
+
+    static readonly string[] VersionedFamilies =
+        ["Aspire.Hosting", "Aspire.Npgsql", "Aspire.OpenAI", "Aspire.Qdrant", "Aspire.RabbitMQ", "Aspire.StackExchange.Redis"];
 }

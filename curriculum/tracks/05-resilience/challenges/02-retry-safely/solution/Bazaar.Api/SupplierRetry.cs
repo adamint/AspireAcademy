@@ -14,6 +14,6 @@ static class SupplierRetry
             var retryAfter = options.Retry.DelayGenerator;
             options.Retry.DelayGenerator = async args =>
                 (retryAfter is null ? null : await retryAfter(args)) ??
-                TimeSpan.FromMilliseconds(220 * Math.Pow(2, args.AttemptNumber) * (0.9 + Random.Shared.NextDouble() * 0.2));
+                TimeSpan.FromMilliseconds(220 * Math.Pow(2, args.AttemptNumber) * (0.78 + Random.Shared.NextDouble() * 0.44));
         });
 }

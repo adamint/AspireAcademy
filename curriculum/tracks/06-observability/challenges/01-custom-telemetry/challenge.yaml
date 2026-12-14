@@ -89,9 +89,17 @@ checks:
       bazaar.order.quantity: "3"
     within: 12
     hint: Inject the publisher's context into the message and use the extracted context as the worker span's parent.
+  - id: correlated-processing-log
+    name: The processing log belongs to the API and worker trace
+    type: log
+    resource: worker
+    contains: "Processed order"
+    inTraceWith: [api, worker]
+    hint: Write the worker's processing log while orders.process is still active.
 wrongFails:
   counts-at-entry: [orders-telemetry-export]
   meter-not-subscribed: [orders-telemetry-export]
-  missing-headers: [connected-worker-span]
-  ignores-parent: [connected-worker-span]
+  missing-headers: [connected-worker-span, correlated-processing-log]
+  ignores-parent: [connected-worker-span, correlated-processing-log]
+  logs-after-span: [correlated-processing-log]
   trace-id-tag: [orders-telemetry-export]

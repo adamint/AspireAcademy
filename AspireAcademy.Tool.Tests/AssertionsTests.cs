@@ -280,6 +280,71 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task VerifySkipsRuntimeWhenANegativeModelCheckFails()
+    {
+        var builder = DistributedApplicationTestingBuilder.Create([], (o, _) => o.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name);
+        var worker = builder.AddContainer("worker", "nginx");
+        builder.AddContainer("web", "nginx").WaitForCompletion(worker);
+        var results = await CheckRunner.EvaluateAsync(builder, new()
+        {
+            Verify = true,
+            Checks = [
+                new() { Id = "no-wait", Type = "waitsFor", From = "web", To = "worker", Present = false },
+                new() { Id = "http", Type = "http", Resource = "web" },
+            ],
+        });
+        Assert.False(results[0].Passed);
+        Assert.True(results[1].Skipped);
+        var grade = new GradeReport("c", [
+            new("builds", "Build", true, null, null),
+            .. results.Select(r => new tool::AspireAcademy.Grader.Runner.CheckResult(r.Id, r.Name, r.Passed, r.Message, r.Hint) { Skipped = r.Skipped }),
+        ]);
+        Assert.True(new Verifier.Outcome("c", "wrong", false, grade, ["no-wait"]).Ok);
+        Assert.False(new Verifier.Outcome("c", "wrong", false, grade, ["no-wait", "http"]).Ok);
+    }
+
+    [Fact]
+    public void ProjectOnlyModelsDoNotNeedDocker()
+    {
+        var model = new DistributedApplicationModel([new ProjectResource("web")]);
+        Assert.False(CheckRunner.NeedsContainerRuntime(model, CheckModes.Run));
+        Assert.True(CheckRunner.NeedsContainerRuntime(model, CheckModes.Deploy));
+        Assert.True(CheckRunner.NeedsContainerRuntime(new DistributedApplicationModel([new ContainerResource("cache")]), CheckModes.Run));
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 2)]
+    public async Task PostRetriesRequireExplicitOptIn(bool retry, int expectedAttempts)
+    {
+        var attempts = 0;
+        using var client = new HttpClient(new Stub(_ => Task.FromResult(new HttpResponseMessage(
+            ++attempts == 1 ? System.Net.HttpStatusCode.ServiceUnavailable : System.Net.HttpStatusCode.OK)))) { BaseAddress = new Uri("http://api") };
+        await CheckRunner.PollHttpAsync(client, new() { Method = "POST", Within = 2, RetryUnsafe = retry }, default);
+        Assert.Equal(expectedAttempts, attempts);
+    }
+
+    [Fact]
+    public async Task HttpRejectsAStreamingBodyOverTheLimit()
+    {
+        using var content = new StreamContent(new MemoryStream(new byte[2 * 1024 * 1024 + 1]));
+        using var client = new HttpClient(new Stub(_ => Task.FromResult(new HttpResponseMessage { Content = content })))
+        { BaseAddress = new Uri("http://api") };
+        Assert.Contains("larger than 2 MiB", await CheckRunner.RequestAsync(client, new(), default));
+    }
+
+    [Fact]
+    public async Task InvokeWaitForRunningUsesTheCommandDeadline()
+    {
+        var builder = DistributedApplicationTestingBuilder.Create([], (o, _) => o.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name);
+        var resource = builder.AddContainer("worker", "nginx").Resource;
+        await using var app = await builder.BuildAsync();
+        var result = await CheckRunner.InvokeAsync(app, resource, new() { Command = "resource-stop", Within = 0 }, default)
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Contains("grading deadline", result);
+    }
+
+    [Fact]
     public async Task QuickChecksEvaluateTheModelWithoutStartingTheApp()
     {
         var builder = DistributedApplicationTestingBuilder.Create([], (options, _) =>
@@ -329,10 +394,14 @@ public class AssertionsTests
         var scratch = Path.GetFullPath($".aa-mount-test-{Guid.NewGuid():N}");
         try
         {
-            CheckRunner.IsolateFromLearnerData(model, scratch);
+            var oldVolume = cache.Annotations.OfType<ContainerMountAnnotation>().Single(m => m.Type == ContainerMountType.Volume);
+            var volumes = CheckRunner.IsolateFromLearnerData(model, scratch);
             Assert.Equal(ContainerLifetime.Session, Assert.Single(cache.Annotations.OfType<ContainerLifetimeAnnotation>()).Lifetime);
-            var mount = Assert.Single(cache.Annotations.OfType<ContainerMountAnnotation>());
-            Assert.Equal(ContainerMountType.BindMount, mount.Type);
+            var mount = Assert.Single(cache.Annotations.OfType<ContainerMountAnnotation>(), m => m.Type == ContainerMountType.BindMount);
+            var volume = Assert.Single(cache.Annotations.OfType<ContainerMountAnnotation>(), m => m.Type == ContainerMountType.Volume);
+            Assert.NotEqual(oldVolume.Source, volume.Source);
+            Assert.Equal(oldVolume.Target, volume.Target);
+            Assert.Equal(Assert.Single(volumes), volume.Source);
             Assert.NotEqual(source, mount.Source);
             Assert.StartsWith(scratch, mount.Source);
         }
@@ -457,8 +526,27 @@ public class AssertionsTests
         Assert.DoesNotContain("sentinel", mismatch);
         capture.AddExport(Export("worker", "consume order", 1));
         Assert.Null(await capture.CheckAsync(check, default));
+        check.Count = 2;
+        Assert.Contains("observed 1", await capture.CheckAsync(check, default));
+        check.Count = 1;
+        Assert.Null(await capture.CheckAsync(check, default));
+        check.AbsentAttributes = ["tenant"];
+        var forbidden = await capture.CheckAsync(check, default);
+        Assert.Contains("forbidden attributes: tenant", forbidden);
+        Assert.DoesNotContain("sentinel", forbidden);
+        check.Count = null;
+        check.AbsentAttributes = null;
         check.Attributes["tenant"] = "other";
         Assert.Contains("unmatched attributes: tenant", await capture.CheckAsync(check, default));
+
+        capture.AddLogs(Pack((1, Pack((1, Pack((1, Attribute("service.name", "worker")))),
+            (2, Pack((2, Pack((5, Pack((1, Text("sentinel body")))), (9, Enumerable.Repeat((byte)2, 16).ToArray()), (12, Text("OrderProcessed"))))))))));
+        var log = new CheckSpec { Type = "log", Resource = "worker", Contains = "sentinel body", InTraceWith = ["web", "worker"], Within = 0 };
+        var notCorrelated = await capture.CheckAsync(log, default);
+        Assert.Contains("worker: OrderProcessed", notCorrelated);
+        Assert.DoesNotContain("sentinel body", notCorrelated);
+        log.InTraceWith = ["worker"];
+        Assert.Null(await capture.CheckAsync(log, default));
 
         static byte[] Export(string resource, string span, byte traceId) => Pack((1, Pack(
             (1, Pack((1, Attribute("service.name", resource)), (1, Attribute("tenant", "sentinel")))),
@@ -474,9 +562,60 @@ public class AssertionsTests
                 output.WriteTag(number, WireFormat.WireType.LengthDelimited);
                 output.WriteBytes(ByteString.CopyFrom(content));
             }
+
             output.Flush();
             return stream.ToArray();
         }
+    }
+
+    [Fact]
+    public async Task OtlpRejectsUnauthenticatedSignals()
+    {
+        await using var capture = new TraceCapture();
+        var resource = new ProjectResource("api");
+        await capture.StartAsync(new DistributedApplicationModel([resource]), default);
+        Assert.True(System.Net.IPAddress.IsLoopback(System.Net.IPAddress.Parse(capture.Endpoint!.Host)));
+        using var client = new HttpClient { BaseAddress = capture.Endpoint };
+        var variables = new Dictionary<string, object>();
+        await resource.Annotations.OfType<EnvironmentCallbackAnnotation>().Single().Callback(
+            new EnvironmentCallbackContext(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run), resource, variables));
+        foreach (var signal in new[] { "traces", "logs", "metrics" })
+        {
+            using var response = await client.PostAsync($"/v1/{signal}", new ByteArrayContent([]));
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+
+            var header = Assert.IsType<string>(variables[$"OTEL_EXPORTER_OTLP_{signal.ToUpperInvariant()}_HEADERS"]).Split('=', 2);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/{signal}") { Content = new ByteArrayContent([]) };
+            request.Headers.Add(header[0], header[1]);
+            using var authenticated = await client.SendAsync(request);
+            Assert.Equal(System.Net.HttpStatusCode.OK, authenticated.StatusCode);
+        }
+    }
+
+    [Fact]
+    public void PipelineDiagnosticsKeepStepNamesAndRedactSecrets()
+    {
+        var ex = new AggregateException(new InvalidOperationException("Step 'build-web' failed.", new IOException("Registry timeout token=abc123")));
+        var diagnostic = ArtifactChecks.DescribeFailure(ex, ["abc123"]);
+        Assert.Contains("build-web", diagnostic);
+        Assert.Contains("Registry timeout", diagnostic);
+        Assert.DoesNotContain("abc123", diagnostic);
+    }
+
+    [Fact]
+    public void FailedComposeCleanupPreservesRecoveryInputs()
+    {
+        var root = Path.GetFullPath($".aa compose {Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".env.Development"), "PORT=8080");
+            var report = new RunnerReport();
+            ArtifactChecks.RecordComposeCleanupFailure(report, root, "academy-test", "Development", Path.Combine(root, "docker-compose.yaml"));
+            Assert.True(report.PreserveScratch);
+            Assert.Contains($"--env-file '{Path.Combine(root, ".env.Development")}' down -v --rmi local", Assert.Single(report.Results).Message);
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]
@@ -519,6 +658,7 @@ public class AssertionsTests
     [InlineData("Assert.Equal() Failure", "at Bazaar.Tests.Contract.GetProduct()", true)]
     [InlineData("fixture type BazaarFixture threw", "at Bazaar.Tests.Contract.GetProduct()", false)]
     [InlineData("startup failed", "at BazaarFixture.InitializeAsync()", false)]
+    [InlineData("System.Net.Http.HttpRequestException: connection reset", "at Bazaar.Tests.Contract.GetProduct()", false)]
     public void MutantsMustFailInTheTestBody(string error, string stack, bool expected) =>
         Assert.Equal(expected, TestCheck.IsTestBodyFailure(new("GetProduct", "Failed", error, stack, "Bazaar.Tests.Contract.GetProduct")));
 

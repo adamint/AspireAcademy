@@ -1,5 +1,16 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Page } from '@playwright/test';
+
+const test = base.extend<{ checkCsp: void }>({
+  checkCsp: [async ({ page }, use) => {
+    const violations: string[] = [];
+    page.on('console', (message) => {
+      if (/content.security.policy/i.test(message.text())) violations.push(message.text());
+    });
+    await use();
+    expect(violations).toEqual([]);
+  }, { auto: true }],
+});
 
 const lesson = '/tracks/basics/02-add-an-apphost/';
 const profile = {
@@ -23,13 +34,19 @@ async function signIn(page: Page) {
 }
 
 test('home leads with setup and shows all tracks', async ({ page }) => {
-  await page.goto('/');
+  const response = await page.goto('/');
+  expect(response?.headers()['content-security-policy']).toMatch(/script-src 'self'[^;]+sha256-/);
+  expect(response?.headers()['content-security-policy']).toContain('http://api.test');
   await expect(page.getByRole('heading', { level: 1, name: 'Run and debug a real Aspire app' })).toBeVisible();
   await expect(page.getByText('Community project', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Set up', exact: true })).toHaveAttribute('href', '/get-started/');
   await expect(page.locator('.map-card')).toHaveCount(12);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
+  const search = page.getByRole('dialog', { name: 'Search' });
+  await expect(search).toBeVisible();
+  await search.getByRole('textbox', { name: 'Search' }).fill('JS and Python services');
+  await expect(search.getByRole('link', { name: 'JS and Python services (C# AppHost)', exact: true })
+    .and(search.locator('[href="/tracks/polyglot/"]'))).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Add Aspire to an existing app', exact: true }).click();
   await page.getByRole('link', { name: 'Add an AppHost', exact: true }).last().click();
@@ -42,8 +59,9 @@ test('a learner can open a prediction and resume this lesson without signing in'
   await page.goto(lesson);
   await expect(page.getByRole('heading', { name: 'Your challenge' })).toBeVisible();
   await expect(page.locator('.try-it pre').first()).toContainText('aspire-academy start basics-add-apphost');
+  await expect(page.locator('.try-it pre').nth(1)).toContainText('aspire init --language csharp');
   await expect(page.locator('.try-it pre').last()).toContainText('aspire-academy check');
-  await expect(page.locator('.try-it .copy button')).toHaveCount(2);
+  await expect(page.locator('.try-it .copy button')).toHaveCount(3);
   await expect(page.getByRole('link', { name: 'Sign in with GitHub to sync your progress' })).toBeVisible();
   const prompt = page.locator('.predict').first();
   const summary = prompt.locator('summary');
@@ -72,29 +90,58 @@ test('a principle tag links to the challenges that grade it', async ({ page }) =
 
 test('signed-in learner can complete a lesson and see the dashboard', async ({ page }) => {
   await signIn(page);
+  let synced = profile;
+  await page.route('http://api.test/api/me', (route) => route.fulfill({ json: synced }));
   await page.route('http://api.test/api/me/lessons/basics/02-add-an-apphost/complete', (route) => {
     expect(route.request().method()).toBe('POST');
-    return route.fulfill({ json: { xp: 20, newAchievements: [], alreadyDone: false, profile: { ...profile, xp: 140 } } });
+    synced = { ...profile, xp: 140, lessons: [...profile.lessons, 'basics/02-add-an-apphost'] };
+    return route.fulfill({ json: { xp: 20, newAchievements: [], alreadyDone: false, profile: synced } });
   });
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Continue: Add an AppHost' })).toHaveAttribute('href', lesson);
   await page.goto(lesson);
   await expect(page.getByText('You passed this challenge.')).toBeVisible();
   await page.getByRole('button', { name: 'Mark lesson complete (+20 XP)' }).click();
   await expect(page.locator('[data-complete-status]')).toHaveText('Lesson complete. +20 XP.');
   await page.getByRole('banner').getByRole('link', { name: 'Dashboard', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Continue: Add an AppHost' })).toBeVisible();
-  await expect(page.locator('[data-track-progress]')).toContainText('1 of');
+  const defaults = '/tracks/basics/03-service-defaults/';
+  await expect(page.getByRole('link', { name: 'Continue: ServiceDefaults and health checks' })).toHaveAttribute('href', defaults);
+  await expect(page.locator('[data-track-progress]')).toContainText('2 of');
   await expect(page.locator('[data-sync-state]')).toContainText('Showing synced progress for ada');
   await expect(page.locator('[data-milestones]')).not.toHaveAttribute('open');
   await page.getByText('Skill milestones', { exact: true }).click();
   await expect(page.getByText('Earned', { exact: true })).toBeVisible();
   await expect(page.getByText('Locked', { exact: true })).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Continue: ServiceDefaults and health checks' })).toHaveAttribute('href', defaults);
+});
+
+test('setup shows the first lab workflow and track requirements', async ({ page }) => {
+  await page.goto('/get-started/');
+  const steps = page.locator('.sl-steps > li');
+  await expect(steps.nth(1)).toContainText('aspire-academy start basics-add-apphost');
+  await expect(steps.nth(2)).toContainText('aspire init --language csharp');
+  await expect(steps.nth(3)).toContainText('Edit Bazaar.AppHost/AppHost.cs');
+  await expect(steps.nth(4)).toContainText('aspire-academy check');
+  await page.getByRole('link', { name: 'JS and Python services (C# AppHost)', exact: true }).click();
+  await expect(page.getByText('A running container runtime.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Node.js 20.19+ or 22.12+.')).toBeVisible();
+  await expect(page.getByText('Python 3.11+ with pip and venv.')).toBeVisible();
+  await expect(page.getByText('Your previous folder stays as it was.', { exact: false }).first()).toBeVisible();
+  await page.getByRole('link', { name: 'Fix the request from the browser' }).last().click();
+  await expect(page.getByRole('navigation', { name: 'Lesson position' })).toContainText('JS/Python · C# AppHost');
+  await expect(page.locator('.academy-sidebar summary').filter({ hasText: 'JS/Python · C# AppHost' })).toBeVisible();
+  await page.goto('/tracks/deploy/');
+  await expect(page.getByText('Docker running with Docker Compose.')).toBeVisible();
 });
 
 for (const [status, message] of [[401, 'Your sign-in expired'], [503, 'progress server is unavailable']] as const) {
   test(`dashboard distinguishes an API ${status} from signing out`, async ({ page }) => {
     await signIn(page);
     await page.route('http://api.test/api/me', (route) => route.fulfill({ status }));
+    await page.goto(lesson);
     await page.goto('/dashboard/');
+    await expect(page.getByRole('link', { name: 'Continue: Add an AppHost' })).toHaveAttribute('href', lesson);
     await expect(page.locator('[data-sync-state]')).toContainText(message);
     await expect(page.locator('[data-milestones]')).toBeHidden();
   });

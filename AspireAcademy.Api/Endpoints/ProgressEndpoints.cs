@@ -70,6 +70,12 @@ public static class ProgressEndpoints
             {
                 return Results.BadRequest(new { error = "Tool version must be at most 128 characters." });
             }
+            // Older clients omit the revision. The current tool supplies the linked catalog's YAML hash.
+            if (body.CatalogRevision is not null &&
+                !string.Equals(body.CatalogRevision, challenge.CatalogRevision, StringComparison.Ordinal))
+            {
+                return Results.Conflict(new { error = "Challenge changed. Recheck with the current tool." });
+            }
             var passed = Passed(challenge.Checks, body.Results);
             return await ApplyAsync(User(context), store, content, time, (user, now) => Progression.RecordChallengeResult(user, content, challengeId, passed, body.ToolVersion, now), ct);
         });
@@ -122,5 +128,5 @@ public static class ProgressEndpoints
     sealed class AccountChangedException : Exception;
 
     public sealed record SubmittedCheck(string Id, bool Passed);
-    public sealed record ChallengeSubmission(List<SubmittedCheck> Results, string? ToolVersion);
+    public sealed record ChallengeSubmission(List<SubmittedCheck> Results, string? ToolVersion, string? CatalogRevision = null);
 }

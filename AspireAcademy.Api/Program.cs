@@ -1,4 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using AspireAcademy.Api.Auth;
@@ -6,7 +7,6 @@ using AspireAcademy.Api.Content;
 using AspireAcademy.Api.Data;
 using AspireAcademy.Api.Endpoints;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Azure.Cosmos;
 using Microsoft.IdentityModel.Tokens;
 
@@ -25,6 +25,7 @@ builder.Services.AddSingleton(_ => ContentIndex.Load(builder.Configuration["Curr
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddSingleton<AllowedOrigins>();
 builder.Services.AddHttpClient<GitHubClient>();
+var trustCloudflare = builder.Configuration.GetValue<bool>("Ingress:TrustCloudflare");
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
@@ -78,24 +79,15 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-        RateLimitPartition.GetFixedWindowLimiter(RateLimits.ClientKey(context),
+        RateLimitPartition.GetFixedWindowLimiter(RateLimits.ClientKey(context, trustCloudflare),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy(RateLimits.Auth, context =>
-        RateLimitPartition.GetFixedWindowLimiter(RateLimits.ClientKey(context),
+        RateLimitPartition.GetFixedWindowLimiter(RateLimits.ClientKey(context, trustCloudflare),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
-});
-
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    // Container Apps ingress terminates TLS, so the callback URL needs the original scheme and host.
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
 });
 
 var app = builder.Build();
 
-app.UseForwardedHeaders();
 app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -107,6 +99,19 @@ if (!app.Environment.IsDevelopment())
     app.MapGet("/alive", () => Results.Ok()).DisableRateLimiting();
 }
 app.MapGet("/", () => Results.Ok(new { name = "Aspire Academy API", site = "https://learnaspire.dev" }));
+app.MapGet("/ready", async (IAcademyStore store, CancellationToken ct) =>
+{
+    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    timeout.CancelAfter(TimeSpan.FromSeconds(10));
+    try
+    {
+        return await store.IsReadyAsync(timeout.Token) ? Results.Ok() : Results.StatusCode(503);
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return Results.StatusCode(503);
+    }
+});
 app.MapAuthEndpoints();
 app.MapProgressEndpoints();
 
@@ -145,7 +150,7 @@ public sealed class AllowedOrigins(IConfiguration configuration)
             ? uri.GetLeftPart(UriPartial.Authority)
             : null;
 
-    public string DefaultSiteOrigin => FromConfiguration(configuration).FirstOrDefault(origin =>
+    public string DefaultSiteOrigin => GetAllowedOrigin(configuration["Auth:SiteOrigin"]) ?? FromConfiguration(configuration).FirstOrDefault(origin =>
         Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Authority.Length > 0)
         ?? "https://learnaspire.dev";
 }
@@ -154,12 +159,11 @@ public static class RateLimits
 {
     public const string Auth = "auth";
 
-    // Behind Cloudflare the client address is in CF-Connecting-IP. Someone bypassing Cloudflare can set it
-    // themselves, but that only lets them pick their own bucket, which rotating IPs already allows.
-    public static string ClientKey(HttpContext context) =>
-        context.Request.Headers["CF-Connecting-IP"].FirstOrDefault()
-        ?? context.Connection.RemoteIpAddress?.ToString()
-        ?? "unknown";
+    public static string ClientKey(HttpContext context, bool trustCloudflare) =>
+        trustCloudflare && context.Request.Headers["CF-Connecting-IP"] is { Count: 1 } values &&
+        IPAddress.TryParse(values[0], out var clientIp)
+            ? clientIp.ToString()
+            : context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 }
 
 public partial class Program;

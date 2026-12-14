@@ -10,6 +10,6 @@ static class SupplierRetry
             options.AttemptTimeout.Timeout = TimeSpan.FromMilliseconds(700);
             options.Retry.MaxRetryAttempts = 2;
             options.Retry.DelayGenerator = args => new ValueTask<TimeSpan?>(TimeSpan.FromMilliseconds(
-                220 * Math.Pow(2, args.AttemptNumber) * (0.9 + Random.Shared.NextDouble() * 0.2)));
+                220 * Math.Pow(2, args.AttemptNumber) * (0.78 + Random.Shared.NextDouble() * 0.44)));
         });
 }

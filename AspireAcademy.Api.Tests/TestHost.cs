@@ -18,6 +18,9 @@ public sealed class InMemoryAcademyStore : IAcademyStore
     readonly Dictionary<string, string> users = [];
     readonly Lock gate = new();
     public int Writes { get; private set; }
+    public bool Ready { get; set; } = true;
+
+    public Task<bool> IsReadyAsync(CancellationToken ct) => Task.FromResult(Ready);
 
     // Round-trips through JSON so tests catch serialization problems the real store would hit.
     static T Copy<T>(string json) => JsonSerializer.Deserialize<T>(json, CosmosAcademyStore.JsonOptions)!;
@@ -102,6 +105,8 @@ public sealed class TestHost : WebApplicationFactory<Program>
         builder.UseSetting("GitHub:ClientId", OAuthConfigured ? "client-id" : "");
         builder.UseSetting("GitHub:ClientSecret", OAuthConfigured ? "client-secret" : "");
         builder.UseSetting("Cors:Origins", "https://learnaspire.dev");
+        builder.UseSetting("Auth:ApiOrigin", "https://api.learnaspire.dev");
+        builder.UseSetting("Auth:SiteOrigin", "https://learnaspire.dev");
         builder.UseSetting("Auth:AllowDevLogin", "true");
         builder.ConfigureServices(services =>
         {

@@ -75,7 +75,7 @@ public static partial class TestCheck
                 if (failures.Count == 0 || !passing.IsSubsetOf(run.Tests.Where(t => t.Outcome is "Passed" or "Failed").Select(t => t.Name)) ||
                     failures.Any(t => !passing.Contains(t.Name) || !IsTestBodyFailure(t)))
                 {
-                    return Result(check, $"Your tests didn't finish against the broken copy ({mutant}) without a build, startup, or fixture error.");
+                    return Result(check, $"Mutant result inconclusive ({mutant}): expected an assertion failure, not a build, setup, or transport failure.");
                 }
             }
             return Result(check, null);
@@ -125,9 +125,12 @@ public static partial class TestCheck
 
     public static bool IsTestBodyFailure(TestOutcome test) =>
         test.Method is { } method && test.Stack.Contains($"{method}(", StringComparison.Ordinal) &&
-        !SetupFailure().IsMatch($"{test.Error}\n{test.Stack}");
+        AssertionFailure().IsMatch(test.Error) && !SetupFailure().IsMatch($"{test.Error}\n{test.Stack}");
 
-    [GeneratedRegex(@"fixture type|class fixture|collection fixture|InitializeAsync\(|DisposeAsync\(|WaitForResourceHealthyAsync\(|DistributedApplication\.StartAsync\(|Test host process crashed|OneTimeSetUp|SetUp\s*:", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*(?:Assert(?:ion)?[.: ]|Expected\s*:|(?:Xunit\.Sdk\.[\w.]+Exception|NUnit\.Framework\.AssertionException|Microsoft\.VisualStudio\.TestTools\.UnitTesting\.AssertFailedException)\s*:)", RegexOptions.IgnoreCase)]
+    private static partial Regex AssertionFailure();
+
+    [GeneratedRegex(@"fixture type|class fixture|collection fixture|InitializeAsync\(|DisposeAsync\(|WaitForResourceHealthyAsync\(|DistributedApplication\.StartAsync\(|Test host process crashed|OneTimeSetUp|SetUp\s*:|\b(?:HttpRequestException|IOException|SocketException|TimeoutException|TaskCanceledException|OperationCanceledException)\b", RegexOptions.IgnoreCase)]
     private static partial Regex SetupFailure();
 
     static void CopyTree(string from, string to, HashSet<string> skip)

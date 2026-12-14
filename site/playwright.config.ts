@@ -11,7 +11,7 @@ export default defineConfig({
     command: 'npx astro build && npx astro preview --port 4329',
     env: { PUBLIC_API_URL: 'http://api.test' },
     url: 'http://localhost:4329',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 180_000,
   },
 });

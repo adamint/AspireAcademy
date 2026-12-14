@@ -6,6 +6,8 @@ namespace AspireAcademy.Api.Data;
 
 public interface IAcademyStore
 {
+    Task<bool> IsReadyAsync(CancellationToken ct);
+
     Task<UserDoc?> GetUserAsync(string id, CancellationToken ct = default);
 
     // Returning null leaves an existing user unchanged. Retries on concurrent writes.
@@ -24,6 +26,19 @@ public sealed class CosmosAcademyStore(CosmosClient client, IConfiguration confi
     readonly Container container = client.GetContainer(
         configuration["Cosmos:Database"] ?? "academy",
         configuration["Cosmos:Container"] ?? "academy");
+
+    public async Task<bool> IsReadyAsync(CancellationToken ct)
+    {
+        try
+        {
+            await container.ReadContainerAsync(cancellationToken: ct);
+            return true;
+        }
+        catch (CosmosException)
+        {
+            return false;
+        }
+    }
 
     public async Task<UserDoc?> GetUserAsync(string id, CancellationToken ct = default)
     {

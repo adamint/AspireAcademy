@@ -11,7 +11,35 @@ public sealed class Credentials
     public string Token { get; set; } = "";
     public string Login { get; set; } = "";
 
-    internal string AccountKey => $"{Api.TrimEnd('/')}\n{Login.ToLowerInvariant()}";
+    internal string? AccountKey
+    {
+        get
+        {
+            var parts = Token.Split('.');
+            if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty))
+            {
+                return null;
+            }
+            try
+            {
+                // This partitions the local cache only. The API validates the token on each submission.
+                using var payload = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(parts[1]));
+                if (payload.RootElement is not { ValueKind: JsonValueKind.Object } claims
+                    || !claims.TryGetProperty("sub", out var subject) || subject.ValueKind != JsonValueKind.String
+                    || subject.GetString() is not { Length: > 0 } id
+                    || !claims.TryGetProperty("account_generation", out var generation) || generation.ValueKind != JsonValueKind.String
+                    || !Guid.TryParseExact(generation.GetString(), "N", out var accountGeneration))
+                {
+                    return null;
+                }
+                return JsonSerializer.Serialize(new[] { Api.TrimEnd('/'), id, accountGeneration.ToString("N") });
+            }
+            catch (Exception e) when (e is FormatException or JsonException)
+            {
+                return null;
+            }
+        }
+    }
 
     static string FilePath => Path.Combine(LocalProgress.HomeDirectory, "auth.json");
     static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };

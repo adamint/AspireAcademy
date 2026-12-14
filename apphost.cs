@@ -4,9 +4,30 @@
 #:package Aspire.Hosting.Azure.CosmosDB@17.0.1
 #:package Aspire.Hosting.JavaScript@17.0.1
 
+using System.Net;
+using System.Net.Sockets;
+using Azure.Provisioning.AppContainers;
 using Azure.Provisioning.CosmosDB;
 
 var builder = DistributedApplication.CreateBuilder(args);
+var publishing = builder.ExecutionContext.IsPublishMode;
+var cloudflareRanges = publishing
+    ? (builder.Configuration["Parameters:cloudflare-ranges"] ?? "")
+        .Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Distinct(StringComparer.Ordinal).ToArray()
+    : [];
+var deployerIp = builder.Configuration["Parameters:deployer-ip"];
+
+if (publishing && (cloudflareRanges.Length == 0 || cloudflareRanges.Any(range =>
+        !IPNetwork.TryParse(range, out var network) || network.BaseAddress.AddressFamily != AddressFamily.InterNetwork || network.PrefixLength == 0)))
+{
+    throw new InvalidOperationException("Set Parameters:cloudflare-ranges to Cloudflare's IPv4 CIDRs before deploying.");
+}
+if (publishing && !string.IsNullOrEmpty(deployerIp) &&
+    (!IPAddress.TryParse(deployerIp, out var address) || address.AddressFamily != AddressFamily.InterNetwork || address.ToString() != deployerIp))
+{
+    throw new InvalidOperationException("Parameters:deployer-ip must be one IPv4 address.");
+}
 
 builder.AddAzureContainerAppEnvironment("aca-env");
 
@@ -35,6 +56,27 @@ var api = builder.AddDotnetProject("api", "./AspireAcademy.Api/AspireAcademy.Api
         // Scale to zero when idle. The first request after a quiet spell takes a few seconds.
         app.Template.Scale.MinReplicas = 0;
         app.Template.Scale.MaxReplicas = 1;
+        if (publishing)
+        {
+            for (var i = 0; i < cloudflareRanges.Length; i++)
+            {
+                app.Configuration.Ingress.IPSecurityRestrictions.Add(new ContainerAppIPSecurityRestrictionRule
+                {
+                    Name = $"cloudflare-{i + 1}",
+                    IPAddressRange = cloudflareRanges[i],
+                    Action = ContainerAppIPRuleAction.Allow,
+                });
+            }
+            if (!string.IsNullOrEmpty(deployerIp))
+            {
+                app.Configuration.Ingress.IPSecurityRestrictions.Add(new ContainerAppIPSecurityRestrictionRule
+                {
+                    Name = "deployer",
+                    IPAddressRange = $"{deployerIp}/32",
+                    Action = ContainerAppIPRuleAction.Allow,
+                });
+            }
+        }
     });
 
 if (builder.ExecutionContext.IsRunMode)
@@ -42,7 +84,8 @@ if (builder.ExecutionContext.IsRunMode)
     // A stable dev key so tokens survive AppHost restarts. Never used outside your machine.
     var devJwtKey = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes($"aspire-academy-dev-{Environment.MachineName}")));
-    api.WithEnvironment("Jwt__Key", devJwtKey);
+    api.WithEnvironment("Jwt__Key", devJwtKey)
+        .WithEnvironment("Auth__ApiOrigin", api.GetEndpoint("http"));
 
     // GitHub sign-in is optional locally; set these with `aspire secret set` to try it. Dev login works without them.
     foreach (var (parameter, variable) in new[] { ("github-client-id", "GitHub__ClientId"), ("github-client-secret", "GitHub__ClientSecret") })
@@ -64,7 +107,10 @@ else
     api.WithEnvironment("Jwt__Key", builder.AddParameter("jwt-key", secret: true))
         .WithEnvironment("GitHub__ClientId", builder.AddParameter("github-client-id"))
         .WithEnvironment("GitHub__ClientSecret", builder.AddParameter("github-client-secret", secret: true))
-        .WithEnvironment("Cors__Origins", builder.AddParameter("cors-origins"));
+        .WithEnvironment("Cors__Origins", builder.AddParameter("cors-origins"))
+        .WithEnvironment("Auth__ApiOrigin", builder.AddParameter("api-origin"))
+        .WithEnvironment("Auth__SiteOrigin", builder.AddParameter("site-origin"))
+        .WithEnvironment("Ingress__TrustCloudflare", publishing ? "true" : "false");
 }
 
 builder.Build().Run();

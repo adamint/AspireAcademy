@@ -10,19 +10,36 @@ interface Props {
 const { fallbackHref, fallbackLabel, primary } = Astro.props;
 ---
 
-<a class:list={['academy-cta', { primary }]} href={fallbackHref} data-continue={JSON.stringify(lessonLinks)}>{fallbackLabel}</a>
+<a class:list={['academy-cta', { primary }]} href={fallbackHref} data-continue={JSON.stringify(lessonLinks)} data-fallback-label={fallbackLabel}>{fallbackLabel}</a>
 
 <script>
-  import { lastLesson } from '../lib/continue';
+  import { getProfile } from '../lib/api';
+  import { nextLesson, type LessonLink } from '../lib/continue';
 
-  const update = () => {
-    for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-continue]')) {
-      const lesson = lastLesson(JSON.parse(link.dataset.continue!));
-      if (!lesson) continue;
-      link.href = lesson.href;
-      link.textContent = `Continue: ${lesson.title}`;
+  const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-continue]'), (link) => ({
+    link,
+    lessons: JSON.parse(link.dataset.continue!) as LessonLink[],
+    fallbackHref: link.getAttribute('href')!,
+    fallbackLabel: link.dataset.fallbackLabel!,
+  }));
+  let latest: ReturnType<typeof getProfile>;
+  const update = async () => {
+    const request = latest = getProfile();
+    const state = await request;
+    if (request !== latest) return;
+    for (const { link, lessons, fallbackHref, fallbackLabel } of links) {
+      const lesson = nextLesson(lessons, state);
+      const finished = state.kind === 'signed-in' && lessons.length > 0 && !lesson;
+      link.href = lesson?.href ?? (finished ? '/#track-map-heading' : fallbackHref);
+      link.textContent = lesson ? `Continue: ${lesson.title}` : finished ? 'Review tracks' : fallbackLabel;
     }
   };
   update();
-  window.addEventListener('pageshow', update);
+  window.addEventListener('academy-account-change', update);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      getProfile(true);
+      window.dispatchEvent(new Event('academy-account-change'));
+    }
+  });
 </script>

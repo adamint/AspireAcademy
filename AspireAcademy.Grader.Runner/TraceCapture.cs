@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using Aspire.Hosting.ApplicationModel;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Builder;
@@ -16,9 +17,18 @@ namespace AspireAcademy.Grader.Runner;
 public sealed class TraceCapture : IAsyncDisposable
 {
     const int MaxPayload = 4 * 1024 * 1024;
-    const int MaxSpans = 8192;
+    const int MaxEntries = 8192;
+    const int MaxRetainedBytes = 16 * 1024 * 1024;
+    const string AuthHeader = "x-academy-otlp";
+    readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+    readonly SemaphoreSlim requests = new(4);
+    readonly object gate = new();
     readonly Queue<Span> spans = new();
+    readonly Queue<LogRecord> logs = new();
+    int retainedBytes;
+    bool overflow;
     WebApplication? receiver;
+    public Uri? Endpoint { get; private set; }
 
     public async Task StartAsync(DistributedApplicationModel model, CancellationToken ct)
     {
@@ -30,12 +40,13 @@ public sealed class TraceCapture : IAsyncDisposable
             k.Listen(model.Resources.Any(r => r is ContainerResource) ? IPAddress.Any : IPAddress.Loopback, 0);
         });
         receiver = builder.Build();
-        receiver.MapPost("/v1/traces", ReceiveAsync);
-        receiver.MapPost("/v1/metrics", () => Results.Bytes([], "application/x-protobuf"));
-        receiver.MapPost("/v1/logs", () => Results.Bytes([], "application/x-protobuf"));
+        receiver.MapPost("/v1/traces", (HttpRequest request) => ReceiveAsync(request, AddExport));
+        receiver.MapPost("/v1/metrics", (HttpRequest request) => ReceiveAsync(request, null));
+        receiver.MapPost("/v1/logs", (HttpRequest request) => ReceiveAsync(request, AddLogs));
         await receiver.StartAsync(ct);
 
         var address = receiver.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        Endpoint = new Uri(address);
         var url = $"http://localhost:{new Uri(address).Port}";
         foreach (var resource in model.Resources.OfType<IResourceWithEnvironment>())
         {
@@ -44,18 +55,30 @@ public sealed class TraceCapture : IAsyncDisposable
                 var env = context.EnvironmentVariables;
                 env["OTEL_SERVICE_NAME"] = resource.Name;
                 env["OTEL_EXPORTER_OTLP_ENDPOINT"] = new HostUrl(url);
-                env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = new HostUrl($"{url}/v1/traces");
-                env["OTEL_EXPORTER_OTLP_PROTOCOL"] = env["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] = "http/protobuf";
+                env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf";
+                env["OTEL_EXPORTER_OTLP_HEADERS"] = $"{AuthHeader}={token}";
+                foreach (var signal in new[] { "traces", "logs", "metrics" })
+                {
+                    var prefix = $"OTEL_EXPORTER_OTLP_{signal.ToUpperInvariant()}";
+                    env[$"{prefix}_ENDPOINT"] = new HostUrl($"{url}/v1/{signal}");
+                    env[$"{prefix}_PROTOCOL"] = "http/protobuf";
+                    env[$"{prefix}_HEADERS"] = $"{AuthHeader}={token}";
+                }
                 env["OTEL_TRACES_SAMPLER"] = "always_on";
                 env["OTEL_BSP_SCHEDULE_DELAY"] = "500";
-                env.Remove("OTEL_EXPORTER_OTLP_HEADERS");
-                env.Remove("OTEL_EXPORTER_OTLP_TRACES_HEADERS");
+                env["OTEL_BLRP_SCHEDULE_DELAY"] = "500";
             }));
         }
     }
 
-    async Task<IResult> ReceiveAsync(HttpRequest request)
+    async Task<IResult> ReceiveAsync(HttpRequest request, Action<byte[]>? decode)
     {
+        if (!request.Headers.TryGetValue(AuthHeader, out var supplied) || supplied.Count != 1 ||
+            !CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(supplied.ToString()), System.Text.Encoding.ASCII.GetBytes(token)))
+        {
+            return Results.Unauthorized();
+        }
+        if (!requests.Wait(0)) return Results.StatusCode(429);
         try
         {
             using var gzip = request.Headers.ContentEncoding == "gzip" ? new GZipStream(request.Body, CompressionMode.Decompress, leaveOpen: true) : null;
@@ -70,18 +93,18 @@ public sealed class TraceCapture : IAsyncDisposable
                 }
                 buffer.Write(chunk, 0, n);
             }
-            AddExport(buffer.ToArray());
+            decode?.Invoke(buffer.ToArray());
             return Results.Bytes([], "application/x-protobuf");
         }
         catch (IOException)
         {
             return Results.BadRequest();
         }
+        finally { requests.Release(); }
     }
 
     public void AddExport(byte[] payload)
     {
-        var batch = new List<Span>();
         foreach (var group in Fields(new CodedInputStream(payload), 10))
         {
             var resource = group.FirstOrDefault(f => f.Tag == 10);
@@ -99,20 +122,46 @@ public sealed class TraceCapture : IAsyncDisposable
                     }
                     var merged = new Dictionary<string, string>(attributes);
                     ReadAttributes(fields.Where(f => f.Tag == 74).Select(f => (byte[])f.Value), merged);
-                    batch.Add(new(Convert.ToHexString(traceId), service, name, merged));
+                    var spanId = fields.FirstOrDefault(f => f.Tag == 18).Value as byte[];
+                    var span = new Span(Convert.ToHexString(traceId), service, name, merged, spanId is { Length: 8 } ? Convert.ToHexString(spanId) : null);
+                    Retain(spans, span, 160 + 2 * (service.Length + name.Length + merged.Sum(p => p.Key.Length + p.Value.Length)) + 100 * merged.Count);
                 }
             }
         }
-        lock (spans)
+    }
+
+    public void AddLogs(byte[] payload)
+    {
+        foreach (var group in Fields(new CodedInputStream(payload), 10))
         {
-            foreach (var span in batch)
+            var data = group.FirstOrDefault(f => f.Tag == 10).Value as byte[];
+            var service = data is null ? "(unknown)" : Attributes(new CodedInputStream(data), 10).GetValueOrDefault("service.name") ?? "(unknown)";
+            foreach (var scope in group.Where(f => f.Tag == 18))
             {
-                if (spans.Count == MaxSpans)
+                foreach (var fields in Fields(new CodedInputStream((byte[])scope.Value), 18))
                 {
-                    spans.Dequeue();
+                    var trace = fields.FirstOrDefault(f => f.Tag == 74).Value as byte[];
+                    var body = fields.FirstOrDefault(f => f.Tag == 42).Value as byte[];
+                    var message = body is null ? null : Text(ReadFields(body).FirstOrDefault(f => f.Tag == 10).Value);
+                    var name = Text(fields.FirstOrDefault(f => f.Tag == 98).Value) ?? "(unnamed)";
+                    Retain(logs, new LogRecord(trace is { Length: 16 } ? Convert.ToHexString(trace) : null, service, name, message),
+                        160 + 2 * (service.Length + name.Length + (message?.Length ?? 0)));
                 }
-                spans.Enqueue(span);
             }
+        }
+    }
+
+    void Retain<T>(Queue<T> queue, T item, int bytes)
+    {
+        lock (gate)
+        {
+            if (retainedBytes + bytes > MaxRetainedBytes || spans.Count + logs.Count >= MaxEntries)
+            {
+                overflow = true;
+                return;
+            }
+            retainedBytes += bytes;
+            queue.Enqueue(item);
         }
     }
 
@@ -123,43 +172,76 @@ public sealed class TraceCapture : IAsyncDisposable
         while (true)
         {
             Span[] snapshot;
-            lock (spans)
+            LogRecord[] logSnapshot;
+            bool truncated;
+            lock (gate)
             {
                 snapshot = spans.ToArray();
+                logSnapshot = logs.ToArray();
+                truncated = overflow;
+            }
+            var remaining = window - clock.Elapsed;
+            var done = remaining <= TimeSpan.Zero || ct.IsCancellationRequested;
+            if (check.Type == CheckTypes.Log)
+            {
+                var traces = CorrelatedTraces(snapshot, check.InTraceWith);
+                if (logSnapshot.Any(log => (check.Resource is null || string.Equals(log.Service, check.Resource, StringComparison.OrdinalIgnoreCase)) &&
+                    (check.Contains is null || log.Body?.Contains(check.Contains, StringComparison.Ordinal) == true) &&
+                    (traces is null || log.TraceId is { } id && traces.Contains(id)))) return null;
+                if (done)
+                {
+                    var observedLogs = string.Join("; ", logSnapshot.GroupBy(log => log.Service).Take(8).Select(g =>
+                        $"{Limit(g.Key)}: {string.Join(", ", g.Select(log => Limit(log.Name)).Distinct().Take(5))}"));
+                    return $"No matching log. Observed log names: {(observedLogs.Length == 0 ? "none" : observedLogs)}.";
+                }
+                await DelayAsync(remaining, ct);
+                continue;
             }
             var expected = check.Attributes ?? [];
             var named = snapshot.Where(s => (check.Resource is null || string.Equals(s.Service, check.Resource, StringComparison.OrdinalIgnoreCase)) &&
                 (check.Span is null || s.Name.Contains(check.Span, StringComparison.Ordinal))).ToList();
-            var traced = check.Resources is { Count: > 0 } resources
-                ? snapshot.GroupBy(s => s.TraceId).Where(g =>
-                    resources.All(r => g.Any(s => string.Equals(s.Service, r, StringComparison.OrdinalIgnoreCase)))).Select(g => g.Key).ToHashSet()
-                : null;
+            var traced = CorrelatedTraces(snapshot, check.Resources);
             var candidates = named.Where(s => traced is null || traced.Contains(s.TraceId)).ToList();
             bool MatchesAttribute(Span span, KeyValuePair<string, string> pair) =>
                 span.Attributes.TryGetValue(pair.Key, out var value) && (pair.Value.Length == 0 || pair.Value == value);
-            if (candidates.Any(s => expected.All(p => MatchesAttribute(s, p))))
+            var matches = candidates.Where(s => expected.All(p => MatchesAttribute(s, p)))
+                .DistinctBy(s => s.SpanId is null ? (object)s : (s.TraceId, s.SpanId)).ToList();
+            var forbidden = (check.AbsentAttributes ?? []).Where(key => matches.Any(s => s.Attributes.ContainsKey(key))).ToArray();
+            if (forbidden.Length != 0)
             {
-                return null;
+                return $"Matching spans carried forbidden attributes: {string.Join(", ", forbidden.Take(12).Select(Limit))}.";
             }
-            var remaining = window - clock.Elapsed;
-            if (remaining <= TimeSpan.Zero || ct.IsCancellationRequested)
+            if (check.Count is { } count && matches.Count > count)
+                return $"Expected {count} matching spans, observed at least {matches.Count}.";
+            if (check.Count is null && check.AbsentAttributes is not { Count: > 0 } && matches.Count > 0)
+                return null;
+            if (done)
             {
+                if (remaining > TimeSpan.Zero && (check.Count is not null || check.AbsentAttributes is { Count: > 0 }))
+                    return "The runtime deadline ended before the trace observation window closed.";
+                if ((check.Count is not null || check.AbsentAttributes is { Count: > 0 }) && truncated)
+                    return "OTLP capture limit reached; couldn't verify an exact span count or attribute absence.";
+                if (check.Count is { } expectedCount)
+                    return matches.Count == expectedCount ? null : $"Expected {expectedCount} matching spans, observed {matches.Count}.";
+                if (matches.Count > 0) return null;
                 var observed = string.Join("; ", snapshot.GroupBy(s => s.Service).Take(8).Select(g =>
                     $"{Limit(g.Key)}: {string.Join(", ", g.Select(s => s.Name).Distinct().Take(5).Select(Limit))}"));
                 var missing = expected.Where(p => candidates.Count == 0 || candidates.Any(s => !MatchesAttribute(s, p))).Select(p => Limit(p.Key)).Take(12);
                 return $"No matching trace. Missing or unmatched attributes: {string.Join(", ", missing.DefaultIfEmpty("none"))}. Observed spans: {(observed.Length == 0 ? "none" : observed)}.";
             }
-            try
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(remaining.TotalMilliseconds, 200)), ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // Include the observed names on an overall runtime timeout too.
-            }
+            await DelayAsync(remaining, ct);
         }
     }
 
+    static HashSet<string>? CorrelatedTraces(Span[] snapshot, List<string>? resources) =>
+        resources is not { Count: > 0 } ? null : snapshot.GroupBy(s => s.TraceId).Where(g =>
+            resources.All(r => g.Any(s => string.Equals(s.Service, r, StringComparison.OrdinalIgnoreCase)))).Select(g => g.Key).ToHashSet();
+
+    static async Task DelayAsync(TimeSpan remaining, CancellationToken ct)
+    {
+        try { await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(remaining.TotalMilliseconds, 200)), ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
     static string Limit(string name) => string.Concat(name.Take(64).Select(c => char.IsControl(c) ? ' ' : c));
 
     static IEnumerable<List<(uint Tag, object Value)>> Fields(CodedInputStream input, uint tag)
@@ -233,7 +315,8 @@ public sealed class TraceCapture : IAsyncDisposable
 
     static string? Text(object? value) => value is byte[] bytes ? System.Text.Encoding.UTF8.GetString(bytes) : null;
 
-    sealed record Span(string TraceId, string Service, string Name, Dictionary<string, string> Attributes);
+    sealed record Span(string TraceId, string Service, string Name, Dictionary<string, string> Attributes, string? SpanId);
+    sealed record LogRecord(string? TraceId, string Service, string Name, string? Body);
 
     public async ValueTask DisposeAsync()
     {

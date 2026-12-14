@@ -10,6 +10,7 @@ using AspireAcademy.Api.Content;
 using AspireAcademy.Api.Data;
 using AspireAcademy.Api.Endpoints;
 using AspireAcademy.Api.Gamification;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
@@ -230,6 +231,25 @@ public class EndpointTests : IClassFixture<TestHost>
     }
 
     [Fact]
+    public async Task StaleCatalogRevisionCannotRecordPassingResults()
+    {
+        var client = await host.SignedInAsync("stale-catalog");
+        var challenge = ContentIndex.Load().Challenges["basics-add-apphost"];
+        var results = new[] { "apphost", "builds" }.Concat(challenge.Checks.Select(c => c.Id))
+            .Select(id => new { id, passed = true }).ToArray();
+        var endpoint = $"/api/me/challenges/{challenge.Id}/results";
+        var writes = host.Store.Writes;
+
+        var stale = await client.PostAsJsonAsync(endpoint, new { results, catalogRevision = new string('0', 64) });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Contains("Recheck with the current tool", await stale.Content.ReadAsStringAsync());
+        Assert.Equal(writes, host.Store.Writes);
+
+        var current = await Json(await client.PostAsJsonAsync(endpoint, new { results, catalogRevision = challenge.CatalogRevision }));
+        Assert.Equal(challenge.Xp, current.GetProperty("xp").GetInt32());
+    }
+
+    [Fact]
     public async Task OversizedResultFieldsAreRejectedWithoutWriting()
     {
         var client = await host.SignedInAsync("bounded");
@@ -315,11 +335,15 @@ public class EndpointTests : IClassFixture<TestHost>
     public async Task WebSignInRoundTripsThroughGitHub()
     {
         var client = host.NoRedirects();
+        client.DefaultRequestHeaders.Host = "not-the-oauth-host.example";
+        client.DefaultRequestHeaders.Add("X-Forwarded-Host", "also-not-the-oauth-host.example");
         var start = await client.GetAsync("/auth/github/start?returnTo=" + Uri.EscapeDataString("https://learnaspire.dev/progress/"));
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         var authorize = start.Headers.Location!;
         Assert.StartsWith("https://github.com/login/oauth/authorize", authorize.ToString());
-        var state = System.Web.HttpUtility.ParseQueryString(authorize.Query)["state"];
+        var parameters = System.Web.HttpUtility.ParseQueryString(authorize.Query);
+        Assert.Equal("https://api.learnaspire.dev/auth/github/callback", parameters["redirect_uri"]);
+        var state = parameters["state"];
 
         var callback = await client.GetAsync($"/auth/github/callback?code=good&state={Uri.EscapeDataString(state!)}");
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
@@ -363,6 +387,12 @@ public class EndpointTests : IClassFixture<TestHost>
         Assert.Equal(HttpStatusCode.OK, probe.StatusCode);
         Assert.Equal("", await probe.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/health")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ready")).StatusCode);
+        production.Store.Ready = false;
+        var notReady = await client.GetAsync("/ready");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
+        Assert.Equal("", await notReady.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/alive")).StatusCode);
 
         var status = await Json(await client.GetAsync("/auth/status"));
         Assert.False(status.GetProperty("oauthConfigured").GetBoolean());
@@ -380,6 +410,18 @@ public class EndpointTests : IClassFixture<TestHost>
             Assert.Equal("auth_unavailable", problem.GetProperty("error").GetString());
             Assert.Contains("learn locally", problem.GetProperty("detail").GetString());
         }
+    }
+
+    [Theory]
+    [InlineData(false, "192.0.2.1", "192.0.2.2")]
+    [InlineData(true, "192.0.2.1", "192.0.2.1")]
+    [InlineData(true, "invalid", "192.0.2.2")]
+    public void RateLimitUsesCloudflareIpOnlyWhenTrusted(bool trustCloudflare, string header, string expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.2");
+        context.Request.Headers["CF-Connecting-IP"] = header;
+        Assert.Equal(expected, RateLimits.ClientKey(context, trustCloudflare));
     }
 
     [Fact]

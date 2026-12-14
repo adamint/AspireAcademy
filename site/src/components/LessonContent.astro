@@ -2,13 +2,13 @@
 import Default from '@astrojs/starlight/components/MarkdownContent.astro';
 import { Code } from '@astrojs/starlight/components';
 import LessonPanel from './LessonPanel.astro';
-import { principles, trackHref, trackLabel, tracks } from '../lib/curriculum';
+import { challengeForLesson, firstLabScaffold, principles, trackHref, trackLabel, tracks } from '../lib/curriculum';
 
 const { entry } = Astro.locals.starlightRoute;
 const track = tracks.find((t) => entry.id.startsWith(`tracks/${t.id}/`));
 const lessonIndex = track?.lessons.findIndex((lesson) => entry.id === `tracks/${track.id}/${lesson.id}`) ?? -1;
 const lesson = lessonIndex >= 0 ? track?.lessons[lessonIndex] : undefined;
-const challenge = track?.challenges.find((c) => lesson?.challenge ? c.id === lesson.challenge : lesson && c.lesson === lesson.id);
+const challenge = track && lesson ? challengeForLesson(track, lesson) : undefined;
 const files = challenge?.files.slice(0, 3) ?? [];
 const moreFiles = challenge?.files.slice(3) ?? [];
 const tags = challenge?.principles.flatMap((id) => principles.find((principle) => principle.id === id) ?? []) ?? [];
@@ -31,6 +31,10 @@ const tags = challenge?.principles.flatMap((id) => principles.find((principle) =
         <Code frame="none" lang="bash" code={`aspire-academy start ${challenge.id}`} />
         Run the <code>cd</code> command it prints. If it stays in the same workspace, keep working there.
       </li>
+      {challenge.id === 'basics-add-apphost' && <li>
+        <strong>Scaffold</strong> the C# AppHost next to <code>Bazaar.slnx</code>.
+        <Code frame="none" lang="bash" code={firstLabScaffold} />
+      </li>}
       <li>
         <strong>Edit</strong> the files for this task.
         {files.length > 0
