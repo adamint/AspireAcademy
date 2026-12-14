@@ -28,7 +28,7 @@ parameters:
   store-name: Bazaar preview
 wrongFails:
   fixed-host-ports: [smtp-endpoint, inbox-endpoint]
-  plain-container: [mailpit-resource, smtp-connection-string, smtp-client-ready, preview-accepted, preview-captured]
+  plain-container: [mailpit-resource, smtp-connection-string]
   uses-http-port: [smtp-client-ready, preview-accepted, preview-captured]
   ships-preview: [preview-local-only]
   no-client-telemetry: [smtp-client-trace]

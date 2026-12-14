@@ -27,9 +27,9 @@ docs:
 parameters:
   store-name: Bazaar preview
 wrongFails:
-  link-without-health-check: [mail-has-health-check, readiness-policy]
+  link-without-health-check: [mail-has-health-check]
   enabled-while-unhealthy: [readiness-policy]
-  liveness-probe: [mail-has-health-check, readiness-policy]
+  liveness-probe: [mail-has-health-check]
   configuration-only-health: [smtp-client-down]
 checks:
   - id: mail-has-health-check

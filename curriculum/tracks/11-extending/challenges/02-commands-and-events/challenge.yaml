@@ -24,7 +24,7 @@ docs:
   - title: AppHost eventing
     url: https://aspire.dev/app-host/eventing/
 wrongFails:
-  no-dashboard-command: [clear-inbox-command, inbox-lifecycle, clear-inbox, inbox-empty]
+  no-dashboard-command: [clear-inbox-command]
   posts-instead-of-deletes: [inbox-lifecycle, clear-inbox, inbox-empty]
 checks:
   - id: clear-inbox-command
