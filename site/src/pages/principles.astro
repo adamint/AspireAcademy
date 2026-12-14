@@ -1,0 +1,28 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { lessonHref, principles, trackHref, tracks } from '../lib/curriculum';
+
+const challenges = tracks.flatMap((track) => track.challenges.map((challenge) => {
+  const lesson = track.lessons.find((item) => item.challenge === challenge.id || item.id === challenge.lesson);
+  return {
+    ...challenge,
+    href: lesson ? lessonHref(track.id, lesson.id) : track.lessons.length ? trackHref(track.id) : undefined,
+  };
+}));
+---
+
+<StarlightPage frontmatter={{ title: 'Distributed systems principles', tableOfContents: false }}>
+  <p>These are the behaviors the checks look for. Open a challenge to see what breaks when you get it wrong.</p>
+  {principles.map((principle) => {
+    const labs = challenges.filter((challenge) => challenge.principles.includes(principle.id));
+    return (
+      <section>
+        <h2 id={principle.id}>{principle.title}</h2>
+        <p>{principle.summary}</p>
+        {labs.length > 0 ? (
+          <ul>{labs.map((lab) => <li>{lab.href ? <a href={lab.href}>{lab.title}</a> : lab.title}</li>)}</ul>
+        ) : <p class="small">Challenges coming soon.</p>}
+      </section>
+    );
+  })}
+</StarlightPage>

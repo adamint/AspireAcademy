@@ -1,120 +1,183 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import { achievements, lessonSlug, tracks } from '../lib/curriculum';
+import ContinueLink from '../components/ContinueLink.astro';
+import { lessonLinks, trackHref, tracks } from '../lib/curriculum';
 
-const trackData = tracks
-  .filter((t) => t.lessons.length > 0)
-  .map((t) => ({
-    id: t.id,
-    title: `${t.order}. ${t.title}`,
-    href: `/${lessonSlug(t.id, t.lessons[0])}/`,
-    lessons: t.lessons.map((l) => `${t.id}/${l}`),
-    challenges: t.challenges.map((c) => c.id),
-    quiz: t.quiz?.id ?? null,
-  }));
+const firstLesson = lessonLinks[0];
+const trackData = tracks.map((track) => ({
+  id: track.id,
+  title: track.title,
+  href: trackHref(track.id),
+  lessons: lessonLinks.filter((lesson) => lesson.trackId === track.id),
+  challenges: track.challenges.map((challenge) => challenge.id),
+}));
 ---
 
-<StarlightPage frontmatter={{ title: 'Dashboard', pagefind: false, tableOfContents: false }}>
-  <div class="not-content dashboard" data-dashboard data-tracks={JSON.stringify(trackData)}>
-    <p data-signed-out>
-      <a href="#" data-sign-in>Sign in with GitHub</a> to see your level, streak and achievements. Your lessons and challenges work without
-      an account too.
-    </p>
+<StarlightPage frontmatter={{ title: 'Dashboard', pagefind: false, tableOfContents: false }} hasSidebar={false}>
+  <div class="dashboard" data-dashboard data-tracks={JSON.stringify(trackData)}>
+    <section class="continue-card" aria-labelledby="continue-heading">
+      <h2 id="continue-heading">Pick up where you left off</h2>
+      <p>Your last lesson is saved in this browser, with or without an account.</p>
+      <ContinueLink fallbackHref={firstLesson?.href ?? '/get-started/'} fallbackLabel={firstLesson ? 'Start the first lesson' : 'Set up'} primary />
+    </section>
 
-    <div data-signed-in hidden>
-      <div class="stats">
-        <div class="stat"><span class="value" data-level></span><span class="label">Level</span></div>
-        <div class="stat"><span class="value" data-xp></span><span class="label">Total XP</span></div>
-        <div class="stat"><span class="value" data-weekly></span><span class="label">XP this week</span></div>
-        <div class="stat"><span class="value" data-streak></span><span class="label">Day streak</span></div>
-      </div>
-      <div class="level-bar" role="progressbar" aria-label="Progress to next level" data-level-bar><span></span></div>
-      <p class="small" data-level-text></p>
+    <section aria-labelledby="track-heading">
+      <h2 id="track-heading">Current track</h2>
+      <p><a href={trackData[0]?.href ?? '/#track-map-heading'} data-current-track>{trackData[0]?.title ?? 'Browse tracks'}</a></p>
+      <p class="small" data-track-progress>Sign in to see synced completions for this track.</p>
+    </section>
 
-      <h2>Tracks</h2>
-      <ul class="track-progress" data-track-list></ul>
+    <section aria-labelledby="sync-heading">
+      <h2 id="sync-heading">Progress sync</h2>
+      <p data-sync-state role="status">Checking progress sync…</p>
+      <a href="/signin/" data-sync-signin hidden>Sign in with GitHub</a>
+    </section>
 
-      <h2>Achievements</h2>
-      <ul class="achievements">
-        {
-          achievements.map((a) => (
-            <li data-achievement={a.id} title={a.description}>
-              <span class="icon" aria-hidden="true">{a.icon}</span>
-              <strong>{a.title}</strong>
-              <span class="small">{a.description}</span>
-            </li>
-          ))
-        }
-      </ul>
+    <details class="milestones-panel" data-milestones hidden>
+      <summary>Skill milestones <span class="small" data-milestone-count></span></summary>
+      <p role="status" data-milestone-status></p>
+      <ul class="milestones" role="list" data-milestone-list></ul>
+    </details>
 
-      <h2>Settings</h2>
-      <label class="setting"><input type="checkbox" data-hide /> Hide me from the leaderboard</label>
-      <p class="setting">
-        <button type="button" class="danger" data-delete>Delete my account</button>
-        <span class="small">Removes your progress from learnaspire.dev. Progress on your machine stays.</span>
-      </p>
-    </div>
+    <section aria-labelledby="account-heading" data-account-section hidden>
+      <h2 id="account-heading">Account</h2>
+      <p data-account-login></p>
+      <p>Deleting your account removes your synced progress. Your local work stays on your machine.</p>
+      <button type="button" class="academy-cta danger" data-delete>Delete my account</button>
+      <p class="form-status" role="status" data-delete-status></p>
+    </section>
   </div>
 </StarlightPage>
 
 <script>
-  import { api, escape, getProfile, startSignIn, signOut } from '../lib/api';
+  import { ApiError, api, getProfile, signOut, type Milestone, type ProfileState } from '../lib/api';
+  import { lastLesson } from '../lib/continue';
 
   const root = document.querySelector<HTMLElement>('[data-dashboard]')!;
-  const $ = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
-  $('[data-sign-in]').addEventListener('click', (e) => {
-    e.preventDefault();
-    startSignIn();
-  });
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  const trackData = JSON.parse(root.dataset.tracks!) as {
+    id: string;
+    title: string;
+    href: string;
+    lessons: { key: string; title: string; href: string; trackId: string }[];
+    challenges: string[];
+  }[];
+  const lessons = trackData.flatMap((track) => track.lessons);
+  const syncState = $('[data-sync-state]');
+  const syncLink = $('[data-sync-signin]');
+  const details = $<HTMLDetailsElement>('[data-milestones]');
+  const remove = $<HTMLButtonElement>('[data-delete]');
+  const deleteStatus = $('[data-delete-status]');
+  const state = await getProfile();
 
-  const profile = await getProfile();
-  if (profile) {
-    $('[data-signed-out]').hidden = true;
-    $('[data-signed-in]').hidden = false;
-    $('[data-level]').textContent = String(profile.level);
-    $('[data-xp]').textContent = String(profile.xp);
-    $('[data-weekly]').textContent = String(profile.weeklyXp);
-    $('[data-streak]').textContent = String(profile.streak);
-
-    const next = profile.nextLevelXp;
-    const percent = next ? Math.round(((profile.xp - profile.levelXp) / (next - profile.levelXp)) * 100) : 100;
-    $('[data-level-bar]').setAttribute('aria-valuenow', String(percent));
-    $<HTMLSpanElement>('[data-level-bar] span').style.width = `${percent}%`;
-    const longest = `Longest streak: ${profile.longestStreak} ${profile.longestStreak === 1 ? 'day' : 'days'}.`;
-    $('[data-level-text]').textContent = next ? `${next - profile.xp} XP to level ${profile.level + 1}. ${longest}` : `Max level. ${longest}`;
-
-    const tracks: { id: string; title: string; href: string; lessons: string[]; challenges: string[]; quiz: string | null }[] =
-      JSON.parse(root.dataset.tracks!);
-    $('[data-track-list]').innerHTML = tracks
-      .map((t) => {
-        const lessons = t.lessons.filter((l) => profile.lessons.includes(l)).length;
-        const challenges = t.challenges.filter((c) => profile.challenges.includes(c)).length;
-        return `<li><a href="${t.href}">${escape(t.title)}</a>
-          <span class="small">${lessons}/${t.lessons.length} lessons, ${challenges}/${t.challenges.length} challenges${
-            t.quiz ? `, quiz ${(profile.quizzes ?? []).includes(t.quiz) ? 'passed' : 'not taken'}` : ''
-          }</span></li>`;
-      })
-      .join('');
-
-    for (const li of root.querySelectorAll<HTMLElement>('[data-achievement]')) {
-      const earned = profile.achievements[li.dataset.achievement!];
-      li.classList.toggle('earned', Boolean(earned));
-      if (earned) li.title += ` Earned ${new Date(earned).toLocaleDateString()}.`;
+  function showProgress(state: ProfileState) {
+    const saved = lastLesson(lessons);
+    const current = trackData.find((track) => track.id === saved?.trackId)
+      ?? trackData.find((track) => track.lessons.length > 0) ?? trackData[0];
+    if (current) {
+      const link = $<HTMLAnchorElement>('[data-current-track]');
+      link.href = current.href;
+      link.textContent = current.title;
     }
+    const progress = $('[data-track-progress]');
+    syncLink.hidden = state.kind === 'signed-in' || state.kind === 'unavailable';
+    switch (state.kind) {
+      case 'signed-in': {
+        const { profile } = state;
+        if (current) {
+          const completed = current.lessons.filter((lesson) => profile.lessons.includes(lesson.key)).length;
+          const passed = current.challenges.filter((id) => profile.challenges.includes(id)).length;
+          progress.textContent = `${completed} of ${current.lessons.length} lessons complete · ${passed} of ${current.challenges.length} challenges passed`;
+        }
+        syncState.textContent = `Showing synced progress for ${profile.login}. Run aspire-academy login to sync local challenge results.`;
+        break;
+      }
+      case 'expired':
+        progress.textContent = 'Sign in again to see synced completions.';
+        syncState.textContent = 'Your sign-in expired. Your local work is unchanged.';
+        break;
+      case 'unavailable':
+        progress.textContent = 'Synced completions aren’t available right now.';
+        syncState.textContent = 'The progress server is unavailable. Try again later. Local checks still work.';
+        break;
+      case 'signed-out':
+        progress.textContent = 'Sign in to see synced completions for this track.';
+        syncState.textContent = 'You’re signed out. Local checks still work.';
+        break;
+    }
+  }
 
-    const hide = $<HTMLInputElement>('[data-hide]');
-    hide.checked = profile.hideFromLeaderboard;
-    hide.addEventListener('change', () =>
-      api('/api/me/settings', { method: 'PUT', body: JSON.stringify({ hideFromLeaderboard: hide.checked }) }).catch(() => {
-        hide.checked = !hide.checked;
-      }),
-    );
+  showProgress(state);
+  if (state.kind === 'signed-in') {
+    const { profile } = state;
+    $('[data-account-section]').hidden = false;
+    $('[data-account-login]').textContent = `Signed in as ${profile.login}.`;
+    details.hidden = false;
+    const milestoneStatus = $('[data-milestone-status]');
+    let loaded = false;
 
-    $('[data-delete]').addEventListener('click', async () => {
-      if (!confirm('Delete your Aspire Academy account and all its progress? This can’t be undone.')) return;
-      await api('/api/me', { method: 'DELETE' });
-      signOut();
-      location.href = '/';
+    details.addEventListener('toggle', async () => {
+      if (!details.open || loaded) return;
+      loaded = true;
+      milestoneStatus.textContent = 'Loading milestones…';
+      try {
+        const milestones = await api<Milestone[]>('/api/achievements');
+        const list = $('[data-milestone-list]');
+        let earnedCount = 0;
+        for (const milestone of milestones) {
+          const earned = Object.hasOwn(profile.achievements, milestone.id);
+          if (earned) earnedCount++;
+          const card = document.createElement('li');
+          const stateLabel = document.createElement('span');
+          const icon = document.createElement('span');
+          const label = document.createElement('span');
+          const name = document.createElement('strong');
+          const description = document.createElement('span');
+          card.dataset.milestone = milestone.id;
+          icon.setAttribute('aria-hidden', 'true');
+          icon.textContent = earned ? '✓ ' : '🔒 ';
+          label.textContent = earned ? 'Earned' : 'Locked';
+          stateLabel.className = 'milestone-state';
+          stateLabel.append(icon, label);
+          name.textContent = milestone.title;
+          description.textContent = milestone.description;
+          card.append(stateLabel, name, description);
+          list.append(card);
+        }
+        $('[data-milestone-count]').textContent = `· ${earnedCount} of ${milestones.length} earned`;
+        milestoneStatus.textContent = milestones.length === 0 ? 'No milestones yet.' : '';
+      } catch {
+        loaded = false;
+        milestoneStatus.textContent = 'Couldn’t load milestones. Close and reopen this section to retry.';
+      }
+    });
+
+    remove.addEventListener('click', async () => {
+      if (!confirm('Delete your Aspire Academy account and all synced progress? This can’t be undone.')) return;
+      remove.disabled = true;
+      remove.textContent = 'Deleting account…';
+      deleteStatus.textContent = 'Deleting your synced progress.';
+      try {
+        await api('/api/me', { method: 'DELETE' });
+        signOut();
+        showProgress({ kind: 'signed-out' });
+        details.hidden = true;
+        remove.hidden = true;
+        $('[data-account-login]').hidden = true;
+        deleteStatus.textContent = 'Account deleted. Your local work is still on your machine.';
+      } catch (error) {
+        remove.textContent = 'Delete my account';
+        if (error instanceof ApiError && error.status === 401) {
+          showProgress({ kind: 'expired' });
+          details.hidden = true;
+          remove.hidden = true;
+          $('[data-account-login]').hidden = true;
+          deleteStatus.textContent = 'Your sign-in expired. Sign in again to delete your account.';
+        } else {
+          deleteStatus.textContent = 'Couldn’t delete your account. Try again.';
+          remove.disabled = false;
+        }
+      }
     });
   }
 </script>

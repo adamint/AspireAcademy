@@ -1,0 +1,27 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import TrackMap from '../../../components/TrackMap.astro';
+import { lessonHref, trackRequirements, tracks, type Track } from '../../../lib/curriculum';
+
+export function getStaticPaths() {
+  return tracks.map((track) => ({ params: { track: track.id }, props: { track } }));
+}
+
+const { track } = Astro.props as { track: Track };
+const requirements = trackRequirements(track);
+---
+
+<StarlightPage frontmatter={{ title: track.title, description: track.summary, tableOfContents: false }}>
+  <p>{track.summary}</p>
+  <h2>Before you start</h2>
+  <p><a href="/get-started/">Set up the base tools</a>. {requirements.length === 0 && 'No additional tools required for this track.'}</p>
+  {requirements.length > 0 && <ul>{requirements.map((requirement) => <li>{requirement}</li>)}</ul>}
+  <h2>Lessons</h2>
+  {track.lessons.length > 0
+    ? <ol>{track.lessons.map((lesson) => <li><a href={lessonHref(track.id, lesson.id)}>{lesson.title}</a></li>)}</ol>
+    : <p>Coming soon.</p>}
+  <details class="track-map-disclosure">
+    <summary>See where this track starts</summary>
+    <TrackMap />
+  </details>
+</StarlightPage>

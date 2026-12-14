@@ -1,0 +1,12 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import ContinueLink from '../components/ContinueLink.astro';
+import { trackHref, trackReady, tracks } from '../lib/curriculum';
+---
+
+<StarlightPage frontmatter={{ title: 'Page not found', pagefind: false, tableOfContents: false }} hasSidebar={false}>
+  <p>That page may have moved. Pick up where you left off or choose a track.</p>
+  <ContinueLink fallbackHref="/#track-map-heading" fallbackLabel="Browse the track map" primary />
+  <h2>Tracks</h2>
+  <ul>{tracks.map((track) => <li>{trackReady(track) ? <a href={trackHref(track.id)}>{track.title}</a> : `${track.title} (coming soon)`}</li>)}</ul>
+</StarlightPage>

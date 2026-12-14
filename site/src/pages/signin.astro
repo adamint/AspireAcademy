@@ -2,28 +2,52 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 ---
 
-<StarlightPage frontmatter={{ title: 'Signing in', pagefind: false }}>
-  <p data-signin-status>Signing you in...</p>
+<StarlightPage frontmatter={{ title: 'Sign in', pagefind: false }}>
+  <p>Sign in to sync your progress. Lessons and local checks don’t need an account.</p>
+  <button type="button" class="academy-cta primary" data-start-signin>Sign in with GitHub</button>
+  <p data-signin-status role="status"></p>
 </StarlightPage>
 
 <script>
-  import { setToken } from '../lib/api';
+  import { finishSignIn, startSignIn } from '../lib/api';
 
+  const query = new URLSearchParams(location.search);
+  const nonce = query.get('nonce');
+  const returnTo = query.get('returnTo');
   const params = new URLSearchParams(location.hash.slice(1));
   const token = params.get('token');
-  const nonce = new URLSearchParams(location.search).get('nonce');
-  const expected = sessionStorage.getItem('aspire-academy-nonce');
-  sessionStorage.removeItem('aspire-academy-nonce');
-  const status = document.querySelector('[data-signin-status]')!;
-  history.replaceState(null, '', location.pathname);
-  if (token && (!nonce || nonce !== expected)) {
-    status.textContent = "This sign-in link didn't start in this tab, so it was ignored. Sign in from the header.";
-  } else if (token) {
-    setToken(token);
-    const returnTo = sessionStorage.getItem('aspire-academy-return');
-    sessionStorage.removeItem('aspire-academy-return');
-    location.replace(returnTo && new URL(returnTo).origin === location.origin ? returnTo : '/dashboard/');
-  } else {
-    status.textContent = `Sign-in didn't finish (${params.get('error') ?? 'no token'}). Try again from the header.`;
+  const error = params.get('error');
+  const button = document.querySelector<HTMLButtonElement>('[data-start-signin]')!;
+  const status = document.querySelector<HTMLElement>('[data-signin-status]')!;
+  const say = (message: string) => {
+    status.textContent = `${message} You can still learn locally.`;
+  };
+  const errors = new Map([
+    ['access_denied', 'GitHub sign-in was declined.'],
+    ['invalid_state', 'This sign-in attempt expired. Try again.'],
+    ['oauth_failed', 'GitHub didn’t finish signing you in. Try again.'],
+    ['auth_unavailable', 'GitHub sign-in is unavailable right now.'],
+  ]);
+
+  if (token || error) history.replaceState(null, '', location.pathname);
+  if (token) {
+    if (finishSignIn(token, nonce)) button.disabled = true;
+    else say("This sign-in link didn't start in this tab, so it was ignored.");
+  } else if (error) {
+    say(errors.get(error) ?? 'Sign-in didn’t finish. Try again.');
   }
+
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = 'Checking sign-in options…';
+    try {
+      const result = await startSignIn(returnTo);
+      if (result === 'redirecting') return;
+      if (result === 'not-configured') say('GitHub sign-in isn’t configured.');
+      else status.textContent = '';
+    } catch {
+      say('Sign-in is unavailable right now. Try again.');
+    }
+    button.disabled = false;
+  });
 </script>

@@ -1,0 +1,8 @@
+{
+  "name": "aspire-academy-deploy",
+  "private": true,
+  "description": "Pinned tools for deploy/deploy.sh.",
+  "devDependencies": {
+    "@azure/static-web-apps-cli": "2.1.0"
+  }
+}

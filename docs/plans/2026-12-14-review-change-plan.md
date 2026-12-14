@@ -1,6 +1,6 @@
 # Review and change plan (2026-12-14)
 
-Five reviews of Aspire Academy at `96e8502`: curriculum, features, design, usability, and a full code review. Nothing here is implemented yet. Adam picks what to do.
+Five reviews of Aspire Academy at `96e8502`: curriculum, features, design, usability, and a full code review. Adam's decisions are recorded below; every must and should item is being implemented, along with a deeper curriculum.
 
 ## How this was done
 
@@ -40,7 +40,25 @@ The code review found a few real bugs I introduced in the rigor pass, plus secur
 - A leaderboard refresh race can republish a learner who hid or deleted their account.
 - Old tokens keep working on a re-created account.
 
-## Decisions for Adam
+## Adam's decisions (2026-12-15)
+
+1. **Gamification:** cut streaks, leaderboards and XP levels and tiers; keep skill milestones. The server-side code, the leaderboard refresh job and the UI all go. This resolves the following by removal:
+   - M4's unreachable 5,000 XP achievement
+   - K5 (the leaderboard race)
+   - the leaderboard parts of K13 and S10
+   - C3 (leaderboard tabs)
+2. **Polyglot:** relabel only (M8). No TypeScript AppHost grading path.
+3. **Quizzes:** replaced by inline "predict, then check" prompts in lessons. The quiz pages and API go, which also resolves K15 (quiz `set:html`) and M4's quiz-page button.
+4. **Deploy:** grade the generated Compose output, and do one real local `aspire deploy`.
+5. **Resequence:** a new operate-and-debug track right after basics.
+6. **Also:** implement every must and should item, including all the confirmed code bugs.
+
+On top of these, Adam asked for a deeper, denser curriculum that teaches distributed-systems principles and covers building with AI and building AI apps with Aspire. That work:
+- grows the course to 12 tracks (adding operate, resilience, ai and capstone)
+- tracks the principles in `curriculum/principles.yaml`
+- adds grader checks for faults and telemetry (`invoke`, `trace`, `artifact`, `annotation` and deploy mode)
+
+## Decisions for Adam (as asked)
 
 These change scope, so I didn't fold them into must/should:
 

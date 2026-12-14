@@ -1,0 +1,43 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+import { Icon } from '@astrojs/starlight/components';
+---
+
+<div class="academy-header">
+  <div class="academy-brand">
+    <a class="academy-wordmark" href="/">Aspire Academy</a>
+    <span class="community-badge">Community project</span>
+  </div>
+  <Search />
+  <button type="button" class="account-toggle" popovertarget="academy-account">Account</button>
+  <nav class="account-popover" id="academy-account" popover aria-label="Academy account">
+    <a href="/dashboard/">Dashboard</a>
+    <a href="/get-started/">Get the tool</a>
+    <a href="/signin/" data-account-signin>Sign in</a>
+    <button type="button" data-account-signout hidden>Sign out</button>
+    <a href="https://github.com/adamint/AspireAcademy">GitHub</a>
+    <ThemeSelect />
+  </nav>
+  <nav class="account-nav" aria-label="Academy account">
+    <a href="/dashboard/">Dashboard</a>
+    <a href="/get-started/">Get the tool</a>
+    <a href="/signin/" data-account-signin>Sign in</a>
+    <button type="button" data-account-signout hidden>Sign out</button>
+    <a href="https://github.com/adamint/AspireAcademy" aria-label="GitHub"><Icon name="github" /></a>
+    <ThemeSelect />
+  </nav>
+</div>
+
+<script>
+  import { paintAccountLinks, signOut } from '../lib/api';
+
+  window.addEventListener('academy-account-change', paintAccountLinks);
+  paintAccountLinks();
+  for (const button of document.querySelectorAll('[data-account-signout]')) {
+    button.addEventListener('click', () => {
+      signOut();
+      location.reload();
+    });
+  }
+</script>

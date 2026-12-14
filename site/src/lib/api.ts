@@ -1,88 +1,145 @@
-// Browser-side client for the Aspire Academy API. Lesson pages are static; only these calls are live.
-export const apiUrl = (import.meta.env.PUBLIC_API_URL || 'https://api.learnaspire.dev').replace(/\/$/, '');
-
+// Browser-side client. Lessons and curriculum navigation are static.
+const apiUrl = (import.meta.env.PUBLIC_API_URL || 'https://api.learnaspire.dev').replace(/\/$/, '');
 const tokenKey = 'aspire-academy-token';
+const accountChange = 'academy-account-change';
 
 export interface Profile {
   login: string;
   name: string | null;
   avatarUrl: string | null;
   xp: number;
-  weeklyXp: number;
-  level: number;
-  levelXp: number;
-  nextLevelXp: number | null;
-  streak: number;
-  longestStreak: number;
-  hideFromLeaderboard: boolean;
   lessons: string[];
   challenges: string[];
-  quizzes: string[];
   achievements: Record<string, string>;
 }
 
-export interface LeaderboardEntry {
-  rank: number;
-  login: string;
-  avatarUrl: string | null;
-  xp: number;
-  level: number;
+export interface Milestone {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  type: 'lessons' | 'challenges' | 'track' | 'challenge';
+  count?: number;
+  track?: string;
+  challenge?: string;
 }
 
-export const getToken = () => localStorage.getItem(tokenKey);
-export const setToken = (token: string) => localStorage.setItem(tokenKey, token);
+export type ProfileState =
+  | { kind: 'signed-in'; profile: Profile }
+  | { kind: 'signed-out' | 'expired' | 'unavailable' };
+
+export class ApiError extends Error {
+  constructor(readonly status: number) {
+    super(`Academy API returned ${status}`);
+  }
+}
+
+let profileRequest: { token: string; result: Promise<ProfileState> } | undefined;
+
+const getToken = () => localStorage.getItem(tokenKey);
+export const setToken = (token: string) => {
+  localStorage.setItem(tokenKey, token);
+  profileRequest = undefined;
+  window.dispatchEvent(new Event(accountChange));
+};
 export const signOut = () => {
   localStorage.removeItem(tokenKey);
-  cachedProfile = undefined;
+  profileRequest = undefined;
+  window.dispatchEvent(new Event(accountChange));
 };
 
-export async function startSignIn() {
-  // `astro dev` under the AppHost uses the API's dev login, so you don't need a GitHub OAuth app locally.
-  if (import.meta.env.DEV) {
-    const login = prompt('Dev sign-in: pick any username');
-    if (!login) return;
+const returnKey = 'aspire-academy-return';
+const nonceKey = 'aspire-academy-nonce';
+
+export function signInHref() {
+  return `/signin/?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
+}
+
+function safeReturn(value: string | null) {
+  if (!value) return '/dashboard/';
+  try {
+    const url = new URL(value, location.origin);
+    if (url.origin === location.origin && !/^\/signin\/?$/.test(url.pathname)) return url.href;
+  } catch {
+    // Use the dashboard when the return destination is invalid.
+  }
+  return '/dashboard/';
+}
+
+export function finishSignIn(token: string, nonce: string | null) {
+  const expected = sessionStorage.getItem(nonceKey);
+  const returnTo = sessionStorage.getItem(returnKey);
+  sessionStorage.removeItem(nonceKey);
+  sessionStorage.removeItem(returnKey);
+  if (!nonce || nonce !== expected) return false;
+  setToken(token);
+  location.replace(safeReturn(returnTo));
+  return true;
+}
+
+export async function startSignIn(returnTo: string | null) {
+  const options = await api<{ oauthConfigured: boolean; devLoginEnabled: boolean }>('/auth/status', { cache: 'no-store' });
+  if (options.oauthConfigured === false && options.devLoginEnabled === true) {
+    const login = prompt('Dev sign-in: pick a username')?.trim();
+    if (!login) return 'cancelled';
     const { token } = await api<{ token: string }>('/auth/dev', { method: 'POST', body: JSON.stringify({ login }) });
     setToken(token);
-    location.reload();
-    return;
+    location.replace(safeReturn(returnTo));
+    return 'redirecting';
   }
-  // The nonce ties the token that comes back to a sign-in this tab started, so a crafted
-  // /signin/#token=... link can't sign you in to someone else's account.
+  if (options.oauthConfigured !== true) return 'not-configured';
+
+  // Only accept a token from a sign-in this tab started.
   const nonce = crypto.randomUUID();
-  sessionStorage.setItem('aspire-academy-return', location.href);
-  sessionStorage.setItem('aspire-academy-nonce', nonce);
-  const returnTo = `${location.origin}/signin/?nonce=${nonce}`;
-  location.href = `${apiUrl}/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`;
+  sessionStorage.setItem(nonceKey, nonce);
+  sessionStorage.setItem(returnKey, safeReturn(returnTo));
+  const callback = `${location.origin}/signin/?nonce=${nonce}`;
+  location.assign(`${apiUrl}/auth/github/start?returnTo=${encodeURIComponent(callback)}`);
+  return 'redirecting';
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
   const token = getToken();
+  if (init.body) headers.set('content-type', 'application/json');
+  if (token && path.startsWith('/api/me')) headers.set('authorization', `Bearer ${token}`);
   const response = await fetch(`${apiUrl}${path}`, {
     ...init,
-    headers: {
-      ...(init.body ? { 'content-type': 'application/json' } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
+    headers,
+    signal: init.signal ?? AbortSignal.timeout(10_000),
   });
-  if (response.status === 401) {
-    signOut();
-    throw new Error('signed-out');
+  if (response.status === 401 && headers.has('authorization') && getToken() === token && token) {
+    profileRequest = { token, result: Promise.resolve({ kind: 'expired' }) };
+    window.dispatchEvent(new Event(accountChange));
   }
-  if (!response.ok) {
-    throw new Error(`${response.status} ${await response.text()}`);
-  }
+  if (!response.ok) throw new ApiError(response.status);
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
-let cachedProfile: Promise<Profile | null> | undefined;
-
-// One /api/me call per page, shared by every island.
-export function getProfile(): Promise<Profile | null> {
-  if (!getToken()) return Promise.resolve(null);
-  cachedProfile ??= api<Profile>('/api/me').catch(() => null);
-  return cachedProfile;
+export function getProfile(): Promise<ProfileState> {
+  const token = getToken();
+  if (!token) return Promise.resolve({ kind: 'signed-out' });
+  if (profileRequest?.token !== token) {
+    const result = api<Profile>('/api/me').then(
+      (profile): ProfileState => ({ kind: 'signed-in', profile }),
+      (error): ProfileState => ({
+        kind: error instanceof ApiError && error.status === 401 ? 'expired' : 'unavailable',
+      }),
+    );
+    profileRequest = { token, result };
+  }
+  return profileRequest.result;
 }
 
-export const escape = (text: string) =>
-  text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+export async function paintAccountLinks() {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-account-signin], [data-sync-signin]')) {
+    link.href = signInHref();
+  }
+  const state = await getProfile();
+  for (const link of document.querySelectorAll<HTMLElement>('[data-account-signin]')) {
+    link.hidden = state.kind === 'signed-in';
+  }
+  for (const button of document.querySelectorAll<HTMLElement>('[data-account-signout]')) {
+    button.hidden = state.kind !== 'signed-in';
+  }
+}

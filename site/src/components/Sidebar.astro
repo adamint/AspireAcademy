@@ -1,0 +1,28 @@
+---
+import { lessonHref, trackHref, trackLabel, trackReady, tracks } from '../lib/curriculum';
+const pathname = Astro.url.pathname;
+---
+
+<ul class="academy-sidebar">
+  {tracks.map((track) => {
+    const href = trackHref(track.id);
+    const active = pathname.startsWith(href);
+    return trackReady(track) || track.lessons.length > 0 ? (
+      <li>
+        <details name="academy-track" open={active}>
+          <summary>{track.order}. {trackLabel(track)}</summary>
+          <ul>
+            <li><a href={href} aria-current={pathname === href ? 'page' : undefined}>Track overview</a></li>
+            {track.lessons.map((lesson) => {
+              const url = lessonHref(track.id, lesson.id);
+              return <li><a href={url} aria-current={pathname === url ? 'page' : undefined}>{lesson.title}</a></li>;
+            })}
+          </ul>
+        </details>
+      </li>
+    ) : (
+      <li class="sidebar-upcoming">{track.order}. {trackLabel(track)} <span>Coming soon</span></li>
+    );
+  })}
+  <li><a href="/principles/" aria-current={pathname === '/principles/' ? 'page' : undefined}>Principles</a></li>
+</ul>

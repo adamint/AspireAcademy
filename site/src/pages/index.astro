@@ -1,52 +1,14 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
-import { lessonSlug, tracks } from '../lib/curriculum';
-
-const ready = tracks.filter((t) => t.lessons.length > 0);
-const upcoming = tracks.filter((t) => t.lessons.length === 0);
+import TrackMap from '../components/TrackMap.astro';
 ---
 
-<StarlightPage
-  frontmatter={{
-    title: 'Aspire Academy',
-    template: 'splash',
-    hero: {
-      title: 'Learn Aspire by building with it',
-      tagline:
-        'Take a real app, add Aspire, and keep evolving it. Your work is graded on your machine against the real app model, and your own AI client can be the tutor.',
-      actions: [
-        { text: 'Start the first track', link: `/${lessonSlug(ready[0].id, ready[0].lessons[0])}/`, icon: 'right-arrow' },
-        { text: 'Get the tool', link: '/get-started/', variant: 'minimal' },
-      ],
-    },
-  }}
->
-  <h2>How it works</h2>
-  <CardGrid>
-    <Card title="Read a short lesson" icon="open-book">
-      Each lesson is one practical change to Bazaar, a small store app with an API and a web front end.
-    </Card>
-    <Card title="Make the change" icon="pencil">
-      <code>aspire-academy start</code> sets up the starter code. Work in your own editor, with your own AI if you like.
-    </Card>
-    <Card title="Check it" icon="approve-check">
-      <code>aspire-academy check</code> builds your AppHost and checks the real app model: resources, references, endpoints and parameters.
-    </Card>
-    <Card title="Earn XP" icon="star">
-      Sign in with GitHub to keep your progress, earn achievements and climb the weekly leaderboard.
-    </Card>
-  </CardGrid>
-
-  <h2>Tracks</h2>
-  {
-    ready.map((track) => (
-      <LinkCard
-        title={`${track.order}. ${track.title}`}
-        description={`${track.summary} ${track.lessons.length} lessons.`}
-        href={`/${lessonSlug(track.id, track.lessons[0])}/`}
-      />
-    ))
-  }
-  {upcoming.length > 0 && <p>Coming next: {upcoming.map((t) => t.title).join(', ')}.</p>}
+<StarlightPage frontmatter={{
+  title: 'Run and debug a real Aspire app',
+  description: 'Wire up a real storefront, trace failures, and deploy it locally.',
+  template: 'splash',
+  hero: {},
+}}>
+  <TrackMap />
+  <p><a href="/principles/">See what the challenges grade</a>.</p>
 </StarlightPage>

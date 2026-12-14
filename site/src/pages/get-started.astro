@@ -1,10 +1,13 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Code, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import { lessonHref, trackHref, trackRequirements, trackReady, tracks } from '../lib/curriculum';
 
 const copilotCli = JSON.stringify({ mcpServers: { 'aspire-academy': { type: 'local', command: 'aspire-academy', args: ['mcp'], tools: ['*'] } } }, null, 2);
 const vscode = JSON.stringify({ servers: { 'aspire-academy': { type: 'stdio', command: 'aspire-academy', args: ['mcp'] } } }, null, 2);
 const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspire-academy', args: ['mcp'] } } }, null, 2);
+const basics = tracks.find((track) => track.id === 'basics');
+const firstLesson = basics?.lessons.find((lesson) => lesson.challenge === 'basics-add-apphost');
 ---
 
 <StarlightPage frontmatter={{ title: 'Get the tool', description: 'Install aspire-academy, start a challenge, and connect your AI client.' }}>
@@ -16,7 +19,7 @@ const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspi
   <h2>What you need</h2>
   <ul>
     <li>The <a href="https://dotnet.microsoft.com/download">.NET 10 SDK</a></li>
-    <li>The <a href="https://aspire.dev/get-started/install-cli/">Aspire CLI</a></li>
+    <li>The <a href="https://aspire.dev/get-started/install-cli/">Aspire CLI</a> (the labs are tested with Aspire 17.0.1)</li>
   </ul>
 
   <h2>Start your first challenge</h2>
@@ -27,8 +30,8 @@ const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspi
         <Code lang="bash" code="dotnet tool install -g AspireAcademy.Tool" />
       </li>
       <li>
-        Create a workspace with the starter code:
-        <Code lang="bash" code={'aspire-academy start basics-add-apphost\ncd bazaar'} />
+        Create a workspace with the starter code. Run the <code>cd</code> that <code>start</code> prints:
+        <Code lang="bash" code="aspire-academy start basics-add-apphost" />
       </li>
       <li>
         Read the task, make the change, then grade it:
@@ -36,21 +39,28 @@ const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspi
       </li>
     </ol>
   </Steps>
+  {firstLesson && <p><a href={lessonHref('basics', firstLesson.id)}>Open the first AppHost lesson</a>.</p>}
+
+  <h2>Requirements by track</h2>
+  <ul>
+    {tracks.map((track) => <li>
+      {trackReady(track) ? <a href={trackHref(track.id)}>{track.title}</a> : <strong>{track.title}</strong>}
+      {' — '}{trackRequirements(track).join(' ') || 'No additional tools.'}
+    </li>)}
+  </ul>
 
   <p>
     <code>check</code> doesn't read your code as text. It builds your AppHost, loads it with <code>Aspire.Hosting.Testing</code> and
     checks the real app model. Stuck? <code>aspire-academy hint</code> shows one hint at a time.
   </p>
 
-  <h2>Earn XP</h2>
+  <h2>Sync progress (optional)</h2>
   <Code lang="bash" code={'aspire-academy login    # enter the code at github.com/login/device\naspire-academy status'} />
   <p>Challenges you passed before signing in sync the next time you run <code>login</code> or <code>check</code>.</p>
 
   <h2>Use your AI client as a tutor</h2>
   <p>
-    <code>aspire-academy mcp</code> is a stdio MCP server. Your AI client gets the task and lesson, hints one at a time, the grader,
-    your progress and the aspire.dev links, and it can start a challenge for you. It finds your workspace from the folder it starts in,
-    or else the last one you started, so one global config is enough.
+    <code>aspire-academy mcp</code> runs locally. Your client can read the task and hints and run the grader. The client spends its own credits; Academy doesn’t supply a model.
   </p>
   <Tabs>
     <TabItem label="Copilot CLI">
@@ -69,8 +79,7 @@ const cursor = JSON.stringify({ mcpServers: { 'aspire-academy': { command: 'aspi
       <Code lang="json" code={cursor} />
     </TabItem>
   </Tabs>
-  <p>
-    Then ask it something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar". Ask it to nudge you rather than
-    hand you the answer. If it can't find <code>aspire-academy</code>, put the absolute path from <code>which aspire-academy</code> (<code>where</code> on Windows) in <code>command</code>.
-  </p>
+  <p>Start your client from the challenge folder and ask:</p>
+  <blockquote>Tell me which folder and challenge you see. Don't edit or run a check.</blockquote>
+  <p>If it can’t find <code>aspire-academy</code>, put the absolute path in <code>command</code>. Find it with <code>which aspire-academy</code> on macOS or Linux, or <code>(Get-Command aspire-academy).Source</code> in PowerShell.</p>
 </StarlightPage>

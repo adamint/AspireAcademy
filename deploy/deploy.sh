@@ -298,7 +298,9 @@ step "Building the site against https://$API_DOMAIN"
 step "Deploying the site to Static Web Apps"
 SWA_TOKEN=$(az staticwebapp secrets list -n "$SWA_NAME" -g "$RESOURCE_GROUP" \
   --query properties.apiKey -o tsv)
-npx --yes @azure/static-web-apps-cli deploy site/dist \
+# The SWA CLI is pinned in deploy/package-lock.json, so a deploy never runs whatever npx resolves today.
+(cd deploy && npm ci --no-audit --no-fund --silent)
+deploy/node_modules/.bin/swa deploy site/dist \
   --deployment-token "$SWA_TOKEN" --env production
 
 step "Smoke checking"

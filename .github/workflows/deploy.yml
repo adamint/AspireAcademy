@@ -50,17 +50,17 @@ jobs:
             echo "::notice::$SHA isn't the head of main ($head) anymore, so skipping it."
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.current.outputs.deploy == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         if: steps.current.outputs.deploy == 'true'
         with:
           dotnet-version: '10.0.x'
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.current.outputs.deploy == 'true'
         with:
           node-version: '24'
@@ -68,10 +68,10 @@ jobs:
       - name: Install the Aspire CLI
         if: steps.current.outputs.deploy == 'true'
         run: |
-          curl -sSL https://aspire.dev/install.sh | bash -s -- --version 17.0.1
-          echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
+          # A pinned, signed NuGet package instead of piping an install script into bash.
+          dotnet tool install --global Aspire.Cli --version 17.0.1
 
-      - uses: azure/login@v2
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
         if: steps.current.outputs.deploy == 'true'
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}

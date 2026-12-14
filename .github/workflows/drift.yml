@@ -22,12 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [basics, integrations, config, observability, testing, polyglot, deploy, extending]
+        track: [basics, operate, integrations, config, resilience, observability, testing, ai, polyglot, deploy, extending, capstone]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
 
@@ -48,6 +48,7 @@ jobs:
         run: dotnet dev-certs https --trust || true
 
       - name: Verify every challenge
+        id: verify
         env:
           ASPIRE_ACADEMY_ASPIRE_VERSION: ${{ steps.aspire.outputs.version }}
           ASPIRE_ACADEMY_TRACK: ${{ matrix.track }}
@@ -55,8 +56,10 @@ jobs:
           set -o pipefail
           dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges' --logger 'console;verbosity=normal' 2>&1 | tee verify.log
 
+      # Only a verify step that ran and logged a grading failure means drift. Setup and network
+      # failures fail the run without filing an issue.
       - name: Open or update an issue
-        if: failure()
+        if: failure() && steps.verify.outcome == 'failure' && hashFiles('verify.log') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.aspire.outputs.version }}
@@ -72,6 +75,10 @@ jobs:
             grep -E 'expected (pass|fail)|\[FAIL\]|error' verify.log | head -60 || true
             echo '```'
           } > body.md
+          if ! grep -qE 'expected (pass|fail)|\[FAIL\]' verify.log; then
+            echo "No grading failure in the log, so this isn't drift. Not filing an issue."
+            exit 0
+          fi
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file body.md

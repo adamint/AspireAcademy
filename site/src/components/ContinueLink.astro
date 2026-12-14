@@ -1,0 +1,28 @@
+---
+import { lessonLinks } from '../lib/curriculum';
+
+interface Props {
+  fallbackHref: string;
+  fallbackLabel: string;
+  primary?: boolean;
+}
+
+const { fallbackHref, fallbackLabel, primary } = Astro.props;
+---
+
+<a class:list={['academy-cta', { primary }]} href={fallbackHref} data-continue={JSON.stringify(lessonLinks)}>{fallbackLabel}</a>
+
+<script>
+  import { lastLesson } from '../lib/continue';
+
+  const update = () => {
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-continue]')) {
+      const lesson = lastLesson(JSON.parse(link.dataset.continue!));
+      if (!lesson) continue;
+      link.href = lesson.href;
+      link.textContent = `Continue: ${lesson.title}`;
+    }
+  };
+  update();
+  window.addEventListener('pageshow', update);
+</script>
