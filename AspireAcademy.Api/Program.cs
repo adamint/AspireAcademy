@@ -1,9 +1,10 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using AspireAcademy.Api.Auth;
 using AspireAcademy.Api.Content;
 using AspireAcademy.Api.Data;
 using AspireAcademy.Api.Endpoints;
-using AspireAcademy.Api.Gamification;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Azure.Cosmos;
@@ -13,6 +14,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
 
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 32 * 1024);
+
 builder.AddAzureCosmosClient("cosmos", configureClientOptions: (_, options) =>
     options.UseSystemTextJsonSerializerWithOptions = CosmosAcademyStore.JsonOptions);
 builder.Services.AddSingleton<IAcademyStore, CosmosAcademyStore>();
@@ -21,8 +24,6 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(_ => ContentIndex.Load(builder.Configuration["Curriculum:Path"]));
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddSingleton<AllowedOrigins>();
-builder.Services.AddSingleton<LeaderboardService>();
-builder.Services.AddHostedService<LeaderboardRefresher>();
 builder.Services.AddHttpClient<GitHubClient>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
@@ -30,6 +31,28 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     .Configure<TokenService, TimeProvider>((options, tokens, time) =>
     {
         options.MapInboundClaims = false;
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                var claim = context.Principal?.FindFirstValue(TokenService.GenerationClaim);
+                if (userId is null || !Guid.TryParseExact(claim, "N", out var generation))
+                {
+                    context.Fail("Sign in again.");
+                    return;
+                }
+
+                var store = context.HttpContext.RequestServices.GetRequiredService<IAcademyStore>();
+                var user = await store.GetUserAsync(userId, context.HttpContext.RequestAborted);
+                if (user is null || user.AccountGeneration != generation)
+                {
+                    context.Fail("Sign in again.");
+                    return;
+                }
+                context.HttpContext.Features.Set(user);
+            },
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = TokenService.Issuer,
@@ -79,6 +102,10 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapDefaultEndpoints();
+if (!app.Environment.IsDevelopment())
+{
+    app.MapGet("/alive", () => Results.Ok()).DisableRateLimiting();
+}
 app.MapGet("/", () => Results.Ok(new { name = "Aspire Academy API", site = "https://learnaspire.dev" }));
 app.MapAuthEndpoints();
 app.MapProgressEndpoints();
@@ -112,8 +139,15 @@ public sealed class AllowedOrigins(IConfiguration configuration)
         return origins;
     }
 
-    public bool IsAllowedReturnUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && FromConfiguration(configuration).Contains(uri.GetLeftPart(UriPartial.Authority));
+    public string? GetAllowedOrigin(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+        string.IsNullOrEmpty(uri.UserInfo) && FromConfiguration(configuration).Contains(uri.GetLeftPart(UriPartial.Authority))
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : null;
+
+    public string DefaultSiteOrigin => FromConfiguration(configuration).FirstOrDefault(origin =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Authority.Length > 0)
+        ?? "https://learnaspire.dev";
 }
 
 public static class RateLimits

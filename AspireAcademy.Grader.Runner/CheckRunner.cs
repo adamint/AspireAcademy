@@ -1,9 +1,13 @@
 using System.Text.Json;
+using System.Diagnostics;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Aspire.Hosting.Pipelines;
 
 namespace AspireAcademy.Grader.Runner;
 
@@ -15,74 +19,490 @@ public static class CheckRunner
         var request = JsonSerializer.Deserialize<CheckRequest>(await File.ReadAllTextAsync(requestPath), RunnerJson.Options)
             ?? throw new InvalidOperationException("Empty check request.");
 
-        var builder = await DistributedApplicationTestingBuilder.CreateAsync(
-            appHostEntryPoint,
-            ArgsFor(request),
-            (options, _) => options.DisableDashboard = true,
-            CancellationToken.None);
-        builder.Services.AddLogging(logging => logging.ClearProviders());
+        using var cancel = new CancellationTokenSource();
+        using var quit = new CancellationTokenSource();
+        var watcher = WatchCancellationAsync(request.CancellationPath, cancel, quit.Token);
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            var builder = await DistributedApplicationTestingBuilder.CreateAsync(
+                appHostEntryPoint,
+                ArgsFor(request),
+                (options, _) => options.DisableDashboard = true,
+                cancel.Token);
+            builder.Services.AddLogging(logging => logging.ClearProviders());
+            var builderTime = clock.Elapsed;
 
-        var results = await EvaluateAsync(builder, request);
-        await File.WriteAllTextAsync(resultsPath, JsonSerializer.Serialize(results, RunnerJson.Options));
-        return 0;
+            var report = new RunnerReport();
+            await EvaluateAsync(builder, request, report, cancel.Token);
+            report.Model += builderTime;
+            await File.WriteAllTextAsync(resultsPath, JsonSerializer.Serialize(report, RunnerJson.Options));
+            return 0;
+        }
+        finally
+        {
+            await quit.CancelAsync();
+            await watcher;
+        }
+    }
+
+    static async Task WatchCancellationAsync(string? path, CancellationTokenSource cancel, CancellationToken quit)
+    {
+        if (path is null)
+        {
+            return;
+        }
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(quit))
+            {
+                if (File.Exists(path))
+                {
+                    await cancel.CancelAsync();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (quit.IsCancellationRequested)
+        {
+        }
     }
 
     public static string[] ArgsFor(CheckRequest request)
     {
         var args = request.Parameters.Select(p => $"Parameters:{p.Key}={p.Value}").ToList();
-        if (request.Mode == CheckModes.Publish)
+        if (request.Mode is CheckModes.Publish or CheckModes.Deploy)
         {
             args.AddRange(["--operation", "publish"]);
         }
         return [.. args];
     }
 
-    public static async Task<List<CheckResult>> EvaluateAsync(IDistributedApplicationTestingBuilder builder, CheckRequest request)
+    public static async Task<List<CheckResult>> EvaluateAsync(IDistributedApplicationTestingBuilder builder, CheckRequest request, RunnerReport? report = null, CancellationToken ct = default)
     {
-        var results = new List<CheckResult>();
-        await using var app = await builder.BuildAsync();
+        report ??= new();
+        var results = report.Results;
+        var modelClock = Stopwatch.StartNew();
+        var invalid = request.Checks.Where(c => !CheckTypes.All.Contains(c.Type)).ToList();
+        if (invalid.Count > 0)
+        {
+            results.AddRange(invalid.Select(c => Assertions.Result(c, $"Unknown check type '{c.Type}'.")));
+            return results;
+        }
+        var scratch = Path.GetFullPath(Path.Combine(Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_WORK_ROOT") ?? Path.GetTempPath(),
+            $"aspire-academy-run-{Guid.NewGuid():N}"));
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(scratch);
+        }
+        else
+        {
+            Directory.CreateDirectory(scratch, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        try
+        {
+            await ExecuteAsync(builder, request, report, scratch, modelClock, ct);
+        }
+        finally
+        {
+            if (Directory.Exists(scratch))
+            {
+                Directory.Delete(scratch, recursive: true);
+            }
+        }
+        return results;
+    }
+
+    static async Task ExecuteAsync(IDistributedApplicationTestingBuilder builder, CheckRequest request, RunnerReport report, string scratch, Stopwatch modelClock, CancellationToken ct)
+    {
+        var output = Path.Combine(scratch, "output");
+        var deploy = request.Mode == CheckModes.Deploy;
+        var artifacts = request.Checks.Where(c => c.Type == CheckTypes.Artifact).ToList();
+        var runtimeChecks = request.Checks.Where(c => c.IsRuntime).ToList();
+        var pipeline = !request.Quick && (deploy || (request.Mode == CheckModes.Publish && artifacts.Count > 0));
+        var deploymentId = Guid.NewGuid().ToString("N")[..8];
+        if (pipeline)
+        {
+            // Let Aspire prepare deployment targets during startup, but run the publish pipeline only once below.
+            builder.Configuration["Pipeline:ListSteps"] = "true";
+            builder.Configuration["AppHost:PathSha256"] = deploymentId;
+            builder.Configuration["AppHost:DeploymentStatePathSha256"] = deploymentId;
+            builder.Configuration["AppHost:LegacyDeploymentStatePathSha256"] = "";
+            builder.Configuration["ASPIRE_HOME"] = Path.Combine(scratch, "aspire");
+            if (deploy)
+            {
+                builder.Configuration["DcpPublisher:ContainerRuntime"] = "docker";
+            }
+            builder.Services.PostConfigure<PipelineOptions>(options =>
+            {
+                options.OutputPath = output;
+                options.Step = deploy ? "deploy" : "publish";
+                options.ClearCache = true;
+                options.SkipConfirmation = true;
+            });
+        }
+        // The testing factory resumes the learner's entry point as soon as the model is built.
+        // Keep its Run() from reaching the host until model checks and grading overrides are ready.
+        var startAllowed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.Eventing.Subscribe<BeforeStartEvent>((_, token) => startAllowed.Task.WaitAsync(token));
+        await using var traces = new TraceCapture();
+        await using var app = await builder.BuildAsync(ct);
+        try
+        {
+            await EvaluateBuiltAsync(app, request, report, scratch, modelClock, ct, output, deploy, artifacts, runtimeChecks, pipeline, deploymentId, startAllowed, traces);
+        }
+        finally
+        {
+            startAllowed.TrySetCanceled();
+        }
+    }
+
+    static async Task EvaluateBuiltAsync(DistributedApplication app, CheckRequest request, RunnerReport report, string scratch, Stopwatch modelClock,
+        CancellationToken ct, string output, bool deploy, List<CheckSpec> artifacts, List<CheckSpec> runtimeChecks, bool pipeline, string deploymentId,
+        TaskCompletionSource startAllowed, TraceCapture traces)
+    {
+        var results = report.Results;
         var model = app.Services.GetRequiredService<DistributedApplicationModel>();
         var executionContext = app.Services.GetRequiredService<DistributedApplicationExecutionContext>();
 
-        foreach (var check in request.Checks.Where(c => !c.IsRuntime))
+        foreach (var check in request.Checks.Where(c => !c.IsRuntime && c.Type != CheckTypes.Artifact))
         {
-            results.Add(await Assertions.EvaluateAsync(check, model, executionContext));
+            ct.ThrowIfCancellationRequested();
+            results.Add(await Assertions.EvaluateAsync(check, model, executionContext, app.Services));
         }
 
-        var runtimeChecks = request.Checks.Where(c => c.IsRuntime).ToList();
+        report.Model = modelClock.Elapsed;
+        if (request.Quick || (!request.Verify && request.Mode != CheckModes.Publish && results.Any(r => !r.Passed)))
+        {
+            results.AddRange(artifacts.Concat(runtimeChecks).Select(c => Assertions.Skip(c, request.Quick
+                ? "Skipped: quick check runs only model checks"
+                : "Skipped: fix the model checks first")));
+            return;
+        }
+        if (artifacts.Count > 0 && !pipeline)
+        {
+            results.AddRange(artifacts.Select(c => Assertions.Result(c, "Artifact checks need publish or deploy mode.")));
+        }
         if (runtimeChecks.Count > 0 && request.Mode == CheckModes.Publish)
         {
             results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, "Runtime checks can't run in publish mode.")));
-            return results;
         }
-        if (runtimeChecks.Count == 0)
+        if (!pipeline && (runtimeChecks.Count == 0 || request.Mode == CheckModes.Publish))
         {
-            return results;
+            return;
         }
 
-        IsolateFromLearnerData(model);
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        startup.CancelAfter(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
+        var startClock = Stopwatch.StartNew();
+        if ((deploy || runtimeChecks.Count > 0 || model.Resources.OfType<ContainerResource>().Any()) &&
+            (deploy || !pipeline) && !await ContainerRuntimeAvailableAsync(deploy, startup.Token))
+        {
+            results.Add(new("preflight", "Container runtime", false,
+                deploy ? "Start Docker before running the deploy check." : "Start Docker or Podman before running the runtime checks.", null));
+            results.AddRange(artifacts.Concat(runtimeChecks).Select(c => Assertions.Skip(c, "Skipped: container runtime is unavailable")));
+            report.Start = startClock.Elapsed;
+            return;
+        }
+
+        if (pipeline)
+        {
+            if (deploy)
+            {
+                IsolateFromLearnerData(model, scratch, preserveVolumes: true);
+                ConfigureDeployment(model, deploymentId);
+            }
+            startAllowed.TrySetResult();
+            await EvaluatePipelineAsync(app, model, executionContext, deploy, deploymentId, output, artifacts, deploy ? runtimeChecks : [],
+                report, startClock, request.RuntimeTimeoutSeconds, startup.Token, ct);
+            return;
+        }
+
+        IsolateFromLearnerData(model, scratch);
         try
         {
-            await app.StartAsync(cts.Token);
+            if (runtimeChecks.Any(c => c.Type == CheckTypes.Trace))
+            {
+                await traces.StartAsync(model, startup.Token);
+            }
+            startAllowed.TrySetResult();
+            await app.StartAsync(startup.Token);
         }
         catch (Exception ex)
         {
-            results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, $"The app didn't start: {ex.Message}")));
-            return results;
+            results.AddRange(runtimeChecks.Select(c => Assertions.Result(c, $"{StartupFailure(ex)} Run `aspire run` to see its logs.")));
+            report.Start = startClock.Elapsed;
+            return;
         }
+        report.Start = startClock.Elapsed;
 
+        var runtimeClock = Stopwatch.StartNew();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(request.RuntimeTimeoutSeconds));
         foreach (var check in runtimeChecks)
         {
-            results.Add(await EvaluateRuntimeAsync(check, app, model, cts.Token));
+            ct.ThrowIfCancellationRequested();
+            results.Add(check.Type == CheckTypes.Trace
+                ? Assertions.Result(check, await traces.CheckAsync(check, cts.Token))
+                : await EvaluateRuntimeAsync(check, app, model, cts.Token));
         }
-        return results;
+        report.Runtime = runtimeClock.Elapsed;
+    }
+
+    static async Task EvaluatePipelineAsync(DistributedApplication app, DistributedApplicationModel model, DistributedApplicationExecutionContext executionContext,
+        bool deploy, string deploymentId, string output, List<CheckSpec> artifacts, List<CheckSpec> runtime, RunnerReport report, Stopwatch startClock,
+        int runtimeTimeoutSeconds, CancellationToken startup, CancellationToken ct)
+    {
+        var environments = model.Resources.OfType<IComputeEnvironmentResource>().ToList();
+        var compose = environments.Where(e => e.GetType().FullName == "Aspire.Hosting.Docker.DockerComposeEnvironmentResource").ToList();
+        var registries = model.Resources.OfType<IContainerRegistry>()
+            .Concat(model.Resources.SelectMany(r => r.Annotations.OfType<ContainerRegistryReferenceAnnotation>()).Select(a => a.Registry));
+        if (deploy && (compose.Count != 1 || environments.Count != 1 || registries.Any(r => !string.IsNullOrEmpty(r.Endpoint.Format))))
+        {
+            report.Results.AddRange(artifacts.Concat(runtime).Select(c => Assertions.Result(c, "Deploy checks need one local Docker Compose environment with no registry pushes.")));
+            return;
+        }
+        string? composeFile = null;
+        var envName = app.Services.GetRequiredService<IHostEnvironment>().EnvironmentName;
+        var project = deploy ? $"aspire-{compose[0].Name.ToLowerInvariant()}-{deploymentId}" : null;
+        try
+        {
+            await ArtifactChecks.RunPipelineAsync(app, model, executionContext, startup);
+            report.Start = startClock.Elapsed;
+            var clock = Stopwatch.StartNew();
+            using var runtimeDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            runtimeDeadline.CancelAfter(TimeSpan.FromSeconds(runtimeTimeoutSeconds));
+            if (deploy)
+            {
+                composeFile = FindCompose(output);
+            }
+            foreach (var check in artifacts)
+            {
+                report.Results.Add(Assertions.Result(check, ArtifactChecks.CheckFile(check, output)));
+            }
+            foreach (var check in runtime)
+            {
+                report.Results.Add(Assertions.Result(check, check.Type == CheckTypes.Http && composeFile is not null
+                    ? await CheckDeployedHttpAsync(check, model, composeFile, envName, project!, runtimeDeadline.Token)
+                    : "Deploy mode supports HTTP checks against published ports."));
+            }
+            report.Runtime = clock.Elapsed;
+        }
+        catch (Exception ex)
+        {
+            report.Start = startClock.Elapsed;
+            var cause = ex.GetBaseException();
+            var origin = new StackTrace(cause).GetFrames().Select(f => f.GetMethod()?.DeclaringType)
+                .FirstOrDefault(t => t?.FullName?.StartsWith("Aspire.Hosting.", StringComparison.Ordinal) == true)?.Name;
+            var details = origin is null ? cause.GetType().Name : $"{cause.GetType().Name} in {origin}";
+            report.Results.AddRange(artifacts.Concat(runtime).Where(c => !report.Results.Any(r => r.Id == c.Id))
+                .Select(c => Assertions.Result(c, $"The {(deploy ? "deploy" : "publish")} pipeline failed ({details}). Run `aspire {(deploy ? "deploy" : "publish")}` for details.")));
+        }
+        finally
+        {
+            if (deploy)
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                try
+                {
+                    composeFile ??= FindCompose(output);
+                    if (composeFile is not null &&
+                        (await ArtifactChecks.ComposeAsync(composeFile, envName, project!, cleanup.Token, "down", "-v", "--rmi", "local")).ExitCode != 0)
+                    {
+                        throw new InvalidOperationException();
+                    }
+                }
+                catch (Exception)
+                {
+                    report.Results.Add(new("cleanup", "Tear down the Compose project", false, $"Docker couldn't tear down grading project '{project}'.", null));
+                }
+
+                using var imageCleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                try
+                {
+                    var images = model.Resources.Where(r => r.RequiresImageBuild()).Select(r => $"{ImageName(deploymentId, r)}:latest").ToArray();
+                    if (images.Length > 0)
+                    {
+                        await ArtifactChecks.RemoveImagesAsync(output, imageCleanup.Token, images);
+                    }
+                }
+                catch (Exception)
+                {
+                    report.Warnings.Add($"Couldn't remove the local grading images with prefix 'aa-{deploymentId}-'.");
+                }
+            }
+        }
+    }
+
+    static string? FindCompose(string output) => Directory.Exists(output)
+        ? Directory.EnumerateFiles(output, "docker-compose.yaml", SearchOption.AllDirectories).SingleOrDefault()
+        : null;
+
+    static string StartupFailure(Exception error)
+    {
+        for (Exception? ex = error; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is OperationCanceledException or TimeoutException || ex.Message.Contains("context deadline exceeded", StringComparison.OrdinalIgnoreCase))
+            {
+                return "The app timed out during startup.";
+            }
+            if (ex.Message.Contains("copy certificates", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Aspire couldn't copy the development certificates into a container.";
+            }
+            if (ex.Message.Contains("only 0 out of", StringComparison.OrdinalIgnoreCase) && ex.Message.Contains("inspected", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Aspire started a container but couldn't inspect it.";
+            }
+        }
+        return $"The app didn't start ({error.GetType().Name}).";
+    }
+
+    static async Task<string?> CheckDeployedHttpAsync(CheckSpec check, DistributedApplicationModel model, string composeFile, string envName, string project, CancellationToken ct)
+    {
+        var resource = Assertions.Find(model, check.Resource);
+        if (resource is null)
+        {
+            return $"No resource named '{check.Resource}'.";
+        }
+        var endpoints = resource.Annotations.OfType<EndpointAnnotation>().ToList();
+        var endpoint = endpoints.FirstOrDefault(e => check.Endpoint is not null
+            ? e.Name == check.Endpoint
+            : e.UriScheme == "http" && e.IsExternal);
+        if (endpoint is null)
+        {
+            return $"'{resource.Name}' has no matching published HTTP endpoint.";
+        }
+        var service = resource.Name.ToLowerInvariant();
+        int? hostPort = null;
+        using var discovery = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        discovery.CancelAfter(TimeSpan.FromSeconds(8));
+        var canUseOnlyPublishedPort = endpoint.IsExternal && (endpoint.TargetPort is null or 0 || endpoints.Count(e => e.IsExternal) == 1);
+        try
+        {
+            while (endpoint.TargetPort is > 0 || canUseOnlyPublishedPort)
+            {
+                var (exit, json) = await ArtifactChecks.ComposeAsync(composeFile, envName, project, discovery.Token, "ps", "--format", "json", service);
+                if (exit == 0)
+                {
+                    if (endpoint.TargetPort is > 0 and var target)
+                    {
+                        hostPort = ArtifactChecks.SinglePublishedPort(json, target);
+                    }
+                    if (canUseOnlyPublishedPort)
+                    {
+                        hostPort ??= ArtifactChecks.SinglePublishedPort(json);
+                    }
+                    if (hostPort.HasValue)
+                    {
+                        break;
+                    }
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250), discovery.Token);
+            }
+        }
+        catch (OperationCanceledException) when (discovery.IsCancellationRequested)
+        {
+        }
+        if (hostPort is null)
+        {
+            return $"'{resource.Name}' has no unambiguous published host port for '{endpoint.Name}'.";
+        }
+        using var client = new HttpClient { BaseAddress = new Uri($"{endpoint.UriScheme}://localhost:{hostPort}"), Timeout = Timeout.InfiniteTimeSpan };
+        return await PollHttpAsync(client, check, ct);
+    }
+
+    static async Task<bool> ContainerRuntimeAvailableAsync(bool dockerOnly, CancellationToken ct)
+    {
+        var runtimes = dockerOnly ? new[] { "docker" }
+            : Environment.GetEnvironmentVariable("ASPIRE_CONTAINER_RUNTIME") switch
+            {
+                "docker" => ["docker"],
+                "podman" => ["podman"],
+                _ => ["docker", "podman"],
+            };
+        foreach (var runtime in runtimes)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            try
+            {
+                using var process = Process.Start(new ProcessStartInfo(runtime, "info")
+                {
+                    UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+                })!;
+                var output = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
+                var error = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
+                try
+                {
+                    await process.WaitForExitAsync(timeout.Token);
+                    await Task.WhenAll(output, error);
+                    if (process.ExitCode == 0)
+                    {
+                        return true;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+            }
+        }
+        return false;
+    }
+
+    static string ImageName(string deploymentId, IResource resource) => $"aa-{deploymentId}-{resource.Name.ToLowerInvariant()}";
+
+    static void ConfigureDeployment(DistributedApplicationModel model, string deploymentId)
+    {
+        foreach (var resource in model.Resources)
+        {
+            foreach (var fixedName in resource.Annotations.OfType<ContainerNameAnnotation>().ToList())
+            {
+                resource.Annotations.Remove(fixedName);
+            }
+            if (!resource.RequiresImageBuild())
+            {
+                continue;
+            }
+#pragma warning disable ASPIREPIPELINES003 // Assign per-grade image names instead of overwriting local project images.
+            resource.Annotations.Add(new ContainerBuildOptionsCallbackAnnotation(context =>
+            {
+                context.LocalImageName = ImageName(deploymentId, resource);
+                context.LocalImageTag = "latest";
+            }));
+            resource.Annotations.Add(new ContainerImagePushOptionsCallbackAnnotation(context =>
+            {
+                context.Options.RemoteImageName = ImageName(deploymentId, resource);
+                context.Options.RemoteImageTag = "latest";
+            }));
+#pragma warning restore ASPIREPIPELINES003
+            foreach (var build in resource.Annotations.OfType<DockerfileBuildAnnotation>())
+            {
+                build.ImageName = ImageName(deploymentId, resource);
+                build.ImageTag = "latest";
+                foreach (var name in new[] { "NUGET_SOURCE", "NPM_CONFIG_REGISTRY" })
+                {
+                    if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } source)
+                    {
+                        build.BuildArguments[name] = source;
+                    }
+                }
+            }
+        }
     }
 
     // The model checks above already saw the learner's persistent lifetimes and data volumes. For the run, every
     // container is session-scoped and gets fresh storage, so a check never reads data you changed in pgweb, and
     // nothing is left running after it.
-    public static void IsolateFromLearnerData(DistributedApplicationModel model)
+    public static void IsolateFromLearnerData(DistributedApplicationModel model, string? scratch = null, bool preserveVolumes = false)
     {
         foreach (var resource in model.Resources.OfType<ContainerResource>())
         {
@@ -95,6 +515,29 @@ public static class CheckRunner
                 .Where(m => m.Type == ContainerMountType.Volume && !string.IsNullOrEmpty(m.Source)).ToList())
             {
                 resource.Annotations.Remove(volume);
+                if (preserveVolumes)
+                {
+                    resource.Annotations.Add(new ContainerMountAnnotation($"aa-{Guid.NewGuid():N}", volume.Target, volume.Type, volume.IsReadOnly));
+                }
+            }
+            foreach (var mount in resource.Annotations.OfType<ContainerMountAnnotation>().Where(m => m.Type == ContainerMountType.BindMount && !m.IsReadOnly).ToList())
+            {
+                if (scratch is null)
+                {
+                    throw new ArgumentNullException(nameof(scratch));
+                }
+                var replacement = Path.Combine(scratch, "mounts", Guid.NewGuid().ToString("N"));
+                if (File.Exists(mount.Source))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(replacement)!);
+                    File.Copy(mount.Source, replacement);
+                }
+                else
+                {
+                    Directory.CreateDirectory(replacement);
+                }
+                resource.Annotations.Remove(mount);
+                resource.Annotations.Add(new ContainerMountAnnotation(replacement, mount.Target, mount.Type, isReadOnly: false));
             }
         }
     }
@@ -109,6 +552,13 @@ public static class CheckRunner
         {
             request.Content = new StringContent(check.Body, System.Text.Encoding.UTF8, "application/json");
         }
+        foreach (var (name, value) in check.RequestHeaders ?? [])
+        {
+            if (!request.Headers.TryAddWithoutValidation(name, value) && request.Content?.Headers.TryAddWithoutValidation(name, value) != true)
+            {
+                return $"{label} can't set request header '{name}'.";
+            }
+        }
         var clock = System.Diagnostics.Stopwatch.StartNew();
         using var response = await client.SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
@@ -119,8 +569,7 @@ public static class CheckRunner
         var expected = check.Status ?? 200;
         if ((int)response.StatusCode != expected)
         {
-            var snippet = body.Length > 300 ? body[..300] + "..." : body;
-            return $"{label} returned {(int)response.StatusCode}, expected {expected}.{(snippet.Length > 0 ? $" Body: {snippet}" : "")}";
+            return $"{label} returned {(int)response.StatusCode}, expected {expected}.";
         }
         foreach (var (name, value) in check.Headers ?? [])
         {
@@ -131,38 +580,37 @@ public static class CheckRunner
             }
             if (value.Length > 0 && !values.Any(v => v.Contains(value, StringComparison.OrdinalIgnoreCase)))
             {
-                return $"{label} sent '{name}: {string.Join(", ", values)}', expected it to contain '{value}'.";
+                return $"{label} sent '{name}', but its value didn't match.";
             }
         }
         if (check.Contains is not null && !body.Contains(check.Contains, StringComparison.OrdinalIgnoreCase))
         {
-            return $"{label} didn't contain '{check.Contains}'.";
+            return $"{label} didn't contain the required text.";
         }
         if (check.NotContains is not null && body.Contains(check.NotContains, StringComparison.OrdinalIgnoreCase))
         {
-            return $"{label} contains '{check.NotContains}', and it shouldn't.";
+            return $"{label} contained text it shouldn't.";
         }
         if (check.Json is { Count: > 0 })
         {
-            JsonElement root;
             try
             {
-                root = JsonDocument.Parse(body).RootElement;
+                using var document = JsonDocument.Parse(body);
+                foreach (var (pointer, want) in check.Json)
+                {
+                    if (Pointer(document.RootElement, pointer) is not { } found)
+                    {
+                        return $"{label}: the response has nothing at {pointer}.";
+                    }
+                    if (!JsonMatches(found, want))
+                    {
+                        return $"{label}: the value at {pointer} didn't match.";
+                    }
+                }
             }
             catch (JsonException)
             {
                 return $"{label} didn't return JSON.";
-            }
-            foreach (var (pointer, want) in check.Json)
-            {
-                if (Pointer(root, pointer) is not { } found)
-                {
-                    return $"{label}: the response has nothing at {pointer}.";
-                }
-                if (!JsonMatches(found, want))
-                {
-                    return $"{label}: {pointer} is {found.GetRawText()}, expected {want}.";
-                }
             }
         }
         return null;
@@ -211,57 +659,150 @@ public static class CheckRunner
 
     static async Task<CheckResult> EvaluateRuntimeAsync(CheckSpec check, DistributedApplication app, DistributedApplicationModel model, CancellationToken ct)
     {
-        if (Assertions.Find(model, check.Resource) is null)
+        if (Assertions.Find(model, check.Resource) is not { } resource)
         {
             return Assertions.Result(check, $"No resource named '{check.Resource}'.");
         }
+        var stage = "become healthy";
         try
         {
-            await app.ResourceNotifications.WaitForResourceHealthyAsync(check.Resource!, ct);
+            if (check.Type == CheckTypes.Invoke)
+            {
+                return Assertions.Result(check, await InvokeAsync(app, resource, check, ct));
+            }
             if (check.Type == CheckTypes.Healthy)
             {
+                await app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name, ct);
+                stage = "answer the HTTP check";
                 return Assertions.Result(check, null);
             }
 
+            await app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name, ct);
             using var client = app.CreateHttpClient(check.Resource!, check.Endpoint);
             client.Timeout = Timeout.InfiniteTimeSpan;
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            var window = TimeSpan.FromSeconds(check.Within ?? 0);
-            while (true)
-            {
-                // One request never runs past the polling window (or 30 seconds when the check doesn't poll).
-                var remaining = window - clock.Elapsed;
-                using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                requestCts.CancelAfter(remaining > TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(30));
-                string? failure;
-                try
-                {
-                    failure = await RequestAsync(client, check, requestCts.Token);
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
-                {
-                    failure = ex is HttpRequestException
-                        ? $"{check.Method ?? "GET"} {check.Path ?? "/"} on '{check.Resource}' failed: {ex.Message}"
-                        : $"{check.Method ?? "GET"} {check.Path ?? "/"} on '{check.Resource}' didn't answer in time.";
-                }
-                if (failure is null)
-                {
-                    return Assertions.Result(check, null);
-                }
-                if (check.Within is null || clock.Elapsed >= window)
-                {
-                    return Assertions.Result(check, check.Within is null ? failure : $"{failure} (retried for {check.Within}s)");
-                }
-                await Task.Delay(500, ct);
-            }
+            return Assertions.Result(check, await PollHttpAsync(client, check, ct));
         }
         catch (OperationCanceledException)
         {
-            return Assertions.Result(check, $"'{check.Resource}' didn't become healthy in time. Check its logs with `aspire run`.");
+            return Assertions.Result(check, $"'{check.Resource}' didn't {stage} before the runtime deadline. Check its logs with `aspire run`.");
         }
         catch (Exception ex)
         {
-            return Assertions.Result(check, $"{ex.GetType().Name}: {ex.Message}");
+            return Assertions.Result(check, $"The runtime check couldn't be evaluated ({ex.GetType().Name}).");
+        }
+    }
+
+    public static async Task<string?> PollHttpAsync(HttpClient client, CheckSpec check, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        var window = TimeSpan.FromSeconds(check.Within ?? 30);
+        var label = $"{check.Method ?? "GET"} {check.Path ?? "/"} on '{check.Resource}'";
+        var late = $"{label} didn't answer in time.";
+        var failure = late;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(window);
+        while (clock.Elapsed < window && !deadline.IsCancellationRequested)
+        {
+            try
+            {
+                var result = await RequestAsync(client, check, deadline.Token).WaitAsync(deadline.Token);
+                if (clock.Elapsed >= window || deadline.IsCancellationRequested)
+                {
+                    failure = late;
+                    break;
+                }
+                if (result is null)
+                {
+                    return null;
+                }
+                failure = result;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                failure = late;
+                break;
+            }
+            catch (HttpRequestException)
+            {
+                failure = $"{label} couldn't connect or read the response.";
+            }
+            if (check.Within is null || clock.Elapsed >= window)
+            {
+                break;
+            }
+            var remaining = window - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(500, remaining.TotalMilliseconds)), deadline.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                break;
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        return check.Within is null ? failure : $"{failure} (deadline: {check.Within}s)";
+    }
+
+    public static async Task<string?> InvokeAsync(DistributedApplication app, IResource resource, CheckSpec check, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(check.Command))
+        {
+            return "An invoke check needs a command name.";
+        }
+        var command = check.Command switch
+        {
+            "resource-start" => KnownResourceCommands.StartCommand,
+            "resource-stop" => KnownResourceCommands.StopCommand,
+            "resource-restart" => KnownResourceCommands.RestartCommand,
+            _ => check.Command,
+        };
+        var within = check.Within ?? 30;
+        if (command == KnownResourceCommands.StopCommand || command == KnownResourceCommands.RestartCommand)
+        {
+            try
+            {
+                await app.ResourceNotifications.WaitForResourceAsync(resource.Name, KnownResourceStates.Running, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return $"'{resource.Name}' didn't start before '{check.Command}' could run.";
+            }
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(within));
+        var requiresReadiness = command == KnownResourceCommands.StartCommand || command == KnownResourceCommands.RestartCommand;
+        try
+        {
+            var previousStart = command == KnownResourceCommands.RestartCommand &&
+                app.ResourceNotifications.TryGetCurrentState(resource.Name, out var previous) ? previous.Snapshot.StartTimeStamp : null;
+            var result = await app.Services.GetRequiredService<ResourceCommandService>()
+                .ExecuteCommandAsync(resource, command, deadline.Token).WaitAsync(deadline.Token);
+            if (!result.Success)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                return result.Message ?? $"'{check.Command}' on '{resource.Name}' did not succeed.";
+            }
+            if (requiresReadiness)
+            {
+                if (previousStart is { } timestamp)
+                {
+                    await app.ResourceNotifications.WaitForResourceAsync(resource.Name,
+                        e => e.Snapshot.StartTimeStamp > timestamp, deadline.Token);
+                }
+                await app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name, deadline.Token);
+            }
+            deadline.Token.ThrowIfCancellationRequested();
+            return null;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            var completion = requiresReadiness ? "complete and become ready" : "complete";
+            return $"'{check.Command}' on '{resource.Name}' did not {completion} within the grading deadline ({within}s max).";
         }
     }
 }

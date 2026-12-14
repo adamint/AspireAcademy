@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using AspireAcademy.Tool;
 using AspireAcademy.Tool.Curriculum;
 using AspireAcademy.Tool.Grading;
@@ -6,142 +8,176 @@ using AspireAcademy.Tool.Progress;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using YamlDotNet.Core;
 
 const string Usage = """
     aspire-academy: practical Aspire challenges, graded on your machine.
 
     Usage:
       aspire-academy list                       List tracks and challenges
-      aspire-academy start <id> [--dir <path>] [--reset]
+      aspire-academy start [<id>] [--dir <path>] [--reset]
                                                 Create a workspace with the starter, or switch an existing one
       aspire-academy task                       Show the current challenge
-      aspire-academy check [<id>]               Grade the app in this workspace
+      aspire-academy check [<id>] [--quick]      Build and run your code in this workspace
       aspire-academy hint [<n>]                 Reveal the next hint (or hints 1..n)
       aspire-academy status                     Show your progress
       aspire-academy login                      Sign in with GitHub to sync XP to learnaspire.dev
       aspire-academy logout                     Sign out (local progress is kept)
       aspire-academy mcp                        Run the MCP server (stdio) for your AI client
-      aspire-academy verify [<id>]              Maintainers: check solutions pass and wrong solutions fail
+
+    Add --verbose for error details.
 
     Lessons: https://learnaspire.dev
     """;
 
-if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+var verbose = args.Contains("--verbose");
+try
 {
-    Console.WriteLine(Usage);
-    return 0;
+    return await RunAsync(args.Where(arg => arg != "--verbose").ToArray());
+}
+catch (Exception e) when (e is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException
+    or JsonException or YamlException or HttpRequestException or TimeoutException or OperationCanceledException or InvalidOperationException)
+{
+    return Fail(verbose ? e.ToString() : e.Message.ReplaceLineEndings(" "));
 }
 
-var catalog = Catalog.Load();
-var academy = new Academy(catalog, Directory.GetCurrentDirectory());
-var rest = args.Skip(1).ToList();
-
-switch (args[0])
+static async Task<int> RunAsync(string[] args)
 {
-    case "list":
-        Console.WriteLine(academy.List());
-        return 0;
-
-    case "start":
+    if (args.Length == 0)
     {
-        var id = rest.FirstOrDefault(a => !a.StartsWith('-'));
-        if (id is null)
-        {
-            return Fail("Usage: aspire-academy start <id> [--dir <path>] [--reset]");
-        }
-        var dirIndex = rest.IndexOf("--dir");
-        var dir = dirIndex >= 0 && dirIndex + 1 < rest.Count ? rest[dirIndex + 1] : null;
-        var (ok, message) = academy.Start(id, dir, rest.Contains("--reset"));
-        Console.WriteLine(message);
-        return ok ? 0 : 1;
+        return Print(Usage);
     }
 
-    case "task":
-        return academy.CurrentChallenge is { } current ? Print(academy.Task(current)) : NotInWorkspace();
-
-    case "hint":
+    var command = args[0];
+    var (position, value, flag) = command switch
     {
-        if (academy.CurrentChallenge is not { } challenge)
-        {
-            return NotInWorkspace();
-        }
-        int? number = rest.Count > 0 && int.TryParse(rest[0], out var n) ? n : null;
-        return Print(academy.Hint(challenge, number));
+        "start" => Parse(args, allowPosition: true, "--dir", "--reset"),
+        "check" => Parse(args, allowPosition: true, flagName: "--quick"),
+        "login" => Parse(args, valueName: "--dev"),
+        "hint" or "verify" => Parse(args, allowPosition: true),
+        "list" or "task" or "status" or "logout" or "mcp" or "-h" or "--help" or "help" => Parse(args),
+        _ => throw new ArgumentException($"Unknown command '{command}'. Run `aspire-academy --help`."),
+    };
+    if (command is "-h" or "--help" or "help")
+    {
+        return Print(Usage);
     }
 
-    case "check":
+    var catalog = Catalog.Load();
+    var academy = new Academy(catalog, Directory.GetCurrentDirectory());
+    switch (command)
     {
-        var challenge = rest.Count > 0 ? catalog.FindChallenge(rest[0]) : academy.CurrentChallenge;
-        if (challenge is null)
+        case "list":
+            return Print(academy.List());
+        case "start":
         {
-            return rest.Count > 0 ? Fail($"Unknown challenge '{rest[0]}'.") : NotInWorkspace();
+            var (ok, message) = academy.Start(position, value, flag);
+            return ok ? Print(message) : Fail(message);
         }
-        var root = academy.Workspace?.Root ?? Directory.GetCurrentDirectory();
-        Console.WriteLine($"Checking '{challenge.Id}' in {root}");
-        var report = await academy.CheckAsync(challenge, root, line => Console.WriteLine(line));
-        Console.WriteLine();
-        Console.WriteLine(academy.FormatReport(challenge, report));
-        return report.Passed ? 0 : 1;
-    }
-
-    case "status":
-        return Print(await academy.StatusAsync());
-
-    case "login":
-    {
-        var baseUrl = AcademyApi.DefaultBaseUrl;
-        var devIndex = rest.IndexOf("--dev");
-        try
+        case "task":
+            return academy.CurrentChallenge is { } current ? Print(academy.Task(current)) : NotInWorkspace();
+        case "hint":
         {
-            var credentials = devIndex >= 0 && devIndex + 1 < rest.Count
-                ? await academy.Api.DevLoginAsync(baseUrl, rest[devIndex + 1], default)
+            int? number = position is null ? null : int.TryParse(position, out var n) && n > 0
+                ? n : throw new ArgumentException("Pass a positive hint number.");
+            return academy.CurrentChallenge is { } challenge ? Print(academy.Hint(challenge, number)) : NotInWorkspace();
+        }
+        case "check":
+        {
+            var workspace = academy.Workspace;
+            var id = position ?? workspace?.ChallengeId;
+            if (id is null)
+            {
+                return NotInWorkspace();
+            }
+            var challenge = catalog.FindChallenge(id) ?? throw new ArgumentException($"Unknown challenge '{id}'.");
+            var report = await academy.CheckAsync(challenge, workspace?.Root ?? Directory.GetCurrentDirectory(), Console.WriteLine, quick: flag);
+            Console.WriteLine();
+            Console.WriteLine(academy.FormatReport(challenge, report));
+            if (report.Passed && await academy.SyncAsync() is { } note)
+            {
+                Console.WriteLine(note);
+            }
+            return (flag ? report.Results.Any(result => result.Passed) && report.Results.All(result => result.Passed || result.Skipped)
+                : report.Passed) ? 0 : 1;
+        }
+        case "status":
+            return Print(await academy.StatusAsync());
+        case "login":
+        {
+            var baseUrl = AcademyApi.DefaultBaseUrl;
+            var credentials = value is not null
+                ? await academy.Api.DevLoginAsync(baseUrl, value, default)
                 : await academy.Api.LoginWithDeviceFlowAsync(baseUrl, start =>
                     Console.WriteLine($"Open {start.VerificationUri} and enter the code {start.UserCode}. Waiting..."), default);
-            Console.WriteLine(await academy.LoginAsync(credentials));
+            return Print(await academy.LoginAsync(credentials));
+        }
+        case "logout":
+            return Print(Academy.Logout());
+        case "mcp":
+        {
+            var builder = Host.CreateApplicationBuilder();
+            // stdout belongs to the MCP protocol.
+            builder.Logging.ClearProviders();
+            builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
+            builder.Logging.SetMinimumLevel(LogLevel.Warning);
+            builder.Services.AddSingleton(new Academy(catalog, Directory.GetCurrentDirectory(), rememberLastWorkspace: true));
+            builder.Services
+                .AddMcpServer(o => o.ServerInfo = new() { Name = "aspire-academy", Version = typeof(Academy).Assembly.GetName().Version?.ToString() ?? "0.0.0" })
+                .WithStdioServerTransport()
+                .WithTools<AcademyTools>();
+            await builder.Build().RunAsync();
             return 0;
         }
-        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or TaskCanceledException or System.Text.Json.JsonException)
+        case "verify":
         {
-            return Fail($"Sign-in failed: {e.Message}");
+            var challenges = position is not null
+                ? [catalog.FindChallenge(position) ?? throw new ArgumentException($"Unknown challenge '{position}'.")]
+                : catalog.Challenges.ToList();
+            var bad = 0;
+            foreach (var challenge in challenges)
+            {
+                var outcomes = await Verifier.VerifyAsync(challenge, Console.WriteLine);
+                bad += outcomes.Count(o => !o.Ok);
+            }
+            Console.WriteLine(bad == 0 ? $"All {challenges.Count} challenges verified." : $"{bad} variant(s) didn't grade as expected.");
+            return bad == 0 ? 0 : 1;
+        }
+        default:
+            throw new UnreachableException();
+    }
+}
+
+static (string? Position, string? Value, bool Flag) Parse(string[] args, bool allowPosition = false,
+    string? valueName = null, string? flagName = null)
+{
+    string? position = null, value = null;
+    var flag = false;
+    for (var i = 1; i < args.Length; i++)
+    {
+        var arg = args[i];
+        if (arg == valueName)
+        {
+            if (value is not null || ++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith('-'))
+            {
+                throw new ArgumentException($"Pass {arg} once, followed by its value.");
+            }
+            value = args[i];
+        }
+        else if (arg == flagName && !flag)
+        {
+            flag = true;
+        }
+        else if (allowPosition && position is null && !arg.StartsWith('-') && !string.IsNullOrWhiteSpace(arg))
+        {
+            position = arg;
+        }
+        else
+        {
+            throw new ArgumentException($"Unexpected argument '{arg}' for {args[0]}. Run `aspire-academy --help`.");
         }
     }
-
-    case "logout":
-        return Print(Academy.Logout());
-
-    case "mcp":
-    {
-        var builder = Host.CreateApplicationBuilder();
-        // stdout belongs to the MCP protocol.
-        builder.Logging.ClearProviders();
-        builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
-        builder.Services.AddSingleton(new Academy(catalog, Directory.GetCurrentDirectory(), rememberLastWorkspace: true));
-        builder.Services
-            .AddMcpServer(o => o.ServerInfo = new() { Name = "aspire-academy", Version = typeof(Academy).Assembly.GetName().Version?.ToString() ?? "0.0.0" })
-            .WithStdioServerTransport()
-            .WithTools<AcademyTools>();
-        await builder.Build().RunAsync();
-        return 0;
-    }
-
-    case "verify":
-    {
-        var challenges = rest.Count > 0
-            ? [catalog.FindChallenge(rest[0]) ?? throw new ArgumentException($"Unknown challenge '{rest[0]}'.")]
-            : catalog.Challenges.ToList();
-        var bad = 0;
-        foreach (var challenge in challenges)
-        {
-            var outcomes = await Verifier.VerifyAsync(challenge, Console.WriteLine);
-            bad += outcomes.Count(o => !o.Ok);
-        }
-        Console.WriteLine(bad == 0 ? $"All {challenges.Count} challenges verified." : $"{bad} variant(s) didn't grade as expected.");
-        return bad == 0 ? 0 : 1;
-    }
-
-    default:
-        return Fail($"Unknown command '{args[0]}'.\n\n{Usage}");
+    return (position, value, flag);
 }
 
 static int Print(string text)

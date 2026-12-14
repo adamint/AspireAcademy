@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using AspireAcademy.Grader.Runner;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -15,7 +17,6 @@ public sealed class Track
     [YamlIgnore] public string Directory { get; set; } = "";
     [YamlIgnore] public List<Lesson> Lessons { get; set; } = [];
     [YamlIgnore] public List<Challenge> Challenges { get; set; } = [];
-    [YamlIgnore] public Quiz? Quiz { get; set; }
     [YamlIgnore] public string AppDirectory => Path.Combine(Directory, "app");
 }
 
@@ -29,24 +30,11 @@ public sealed class Lesson
     [YamlIgnore] public string Body { get; set; } = "";
 }
 
-// Quizzes only cover what a challenge can't check, like tradeoffs. They're answered on the site.
-public sealed class Quiz
+public sealed class Principle
 {
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
-    public int Xp { get; set; } = 50;
-    public List<QuizQuestion> Questions { get; set; } = [];
-
-    // Passing takes at least 80% right.
-    public bool IsPassing(int correct) => Questions.Count > 0 && correct * 5 >= Questions.Count * 4;
-}
-
-public sealed class QuizQuestion
-{
-    public string Prompt { get; set; } = "";
-    public List<string> Options { get; set; } = [];
-    public int Answer { get; set; }
-    public string Explanation { get; set; } = "";
+    public string Summary { get; set; } = "";
 }
 
 public sealed class DocLink
@@ -66,6 +54,8 @@ public sealed class Challenge
     public string Task { get; set; } = "";
     public List<string> Hints { get; set; } = [];
     public List<DocLink> Docs { get; set; } = [];
+    // Distributed-systems principles this challenge makes you use, by id from curriculum/principles.yaml.
+    public List<string> Principles { get; set; } = [];
     public Dictionary<string, string> Parameters { get; set; } = [];
     public string Mode { get; set; } = CheckModes.Run;
     public List<CheckSpec> Checks { get; set; } = [];
@@ -73,6 +63,7 @@ public sealed class Challenge
     public Dictionary<string, List<string>> WrongFails { get; set; } = [];
 
     [YamlIgnore] public Track Track { get; set; } = null!;
+    [YamlIgnore] public string CatalogRevision { get; set; } = "";
     [YamlIgnore] public string Directory { get; set; } = "";
     [YamlIgnore] public string StarterDirectory => Path.Combine(Directory, "starter");
     [YamlIgnore] public string SolutionDirectory => Path.Combine(Directory, "solution");
@@ -89,6 +80,7 @@ public sealed class Catalog
 
     public required string Root { get; init; }
     public required List<Track> Tracks { get; init; }
+    public IReadOnlyDictionary<string, Principle> Principles { get; init; } = new Dictionary<string, Principle>();
 
     public IEnumerable<Challenge> Challenges => Tracks.SelectMany(t => t.Challenges);
 
@@ -119,16 +111,25 @@ public sealed class Catalog
     public static Catalog Load(string? root = null)
     {
         root ??= DefaultRoot;
-        var index = Yaml.Deserialize<TrackIndex>(File.ReadAllText(Path.Combine(root, "tracks.yaml")));
+        var indexPath = Path.Combine(root, "tracks.yaml");
+        var index = Yaml.Deserialize<TrackIndex>(File.ReadAllText(indexPath))
+            ?? throw new InvalidDataException($"Missing curriculum tracks in {indexPath}.");
         foreach (var track in index.Tracks)
         {
             track.Directory = Path.Combine(root, "tracks", track.Folder);
             track.Lessons = LoadLessons(Path.Combine(track.Directory, "lessons"));
             track.Challenges = LoadChallenges(track);
-            var quizPath = Path.Combine(track.Directory, "quiz.yaml");
-            track.Quiz = File.Exists(quizPath) ? Yaml.Deserialize<Quiz>(File.ReadAllText(quizPath)) : null;
         }
-        return new Catalog { Root = root, Tracks = [.. index.Tracks.OrderBy(t => t.Order)] };
+        var principlesPath = Path.Combine(root, "principles.yaml");
+        var principles = File.Exists(principlesPath)
+            ? Yaml.Deserialize<PrincipleIndex>(File.ReadAllText(principlesPath))?.Principles ?? []
+            : [];
+        return new Catalog
+        {
+            Root = root,
+            Tracks = [.. index.Tracks.OrderBy(t => t.Order)],
+            Principles = principles.ToDictionary(p => p.Id, StringComparer.Ordinal),
+        };
     }
 
     static List<Lesson> LoadLessons(string directory)
@@ -160,7 +161,9 @@ public sealed class Catalog
         return System.IO.Directory.GetDirectories(directory)
             .Select(dir =>
             {
-                var challenge = Yaml.Deserialize<Challenge>(File.ReadAllText(Path.Combine(dir, "challenge.yaml")));
+                var yaml = File.ReadAllText(Path.Combine(dir, "challenge.yaml")).ReplaceLineEndings("\n");
+                var challenge = Yaml.Deserialize<Challenge>(yaml)
+                    ?? throw new InvalidDataException($"Missing challenge in {dir}.");
                 // Ids become folder names (verify, check projects), so keep them to plain slugs.
                 if (!System.Text.RegularExpressions.Regex.IsMatch(challenge.Id ?? "", "^[a-z0-9][a-z0-9-]*$"))
                 {
@@ -168,6 +171,7 @@ public sealed class Catalog
                 }
                 challenge.Track = track;
                 challenge.Directory = dir;
+                challenge.CatalogRevision = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml)));
                 return challenge;
             })
             .OrderBy(c => c.Order)
@@ -188,5 +192,10 @@ public sealed class Catalog
     sealed class TrackIndex
     {
         public List<Track> Tracks { get; set; } = [];
+    }
+
+    sealed class PrincipleIndex
+    {
+        public List<Principle> Principles { get; set; } = [];
     }
 }

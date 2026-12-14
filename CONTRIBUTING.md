@@ -67,7 +67,7 @@ dotnet test AspireAcademy.Tool.Tests --filter 'Category!=Challenges'   # fast
 dotnet test AspireAcademy.Tool.Tests --filter 'Category=Challenges'    # grades every solution, a few minutes
 ```
 
-None of these need Docker. The API tests swap Cosmos DB for an in-memory store.
+The API tests swap Cosmos DB for an in-memory store. Challenge verification starts real dependencies such as Redis and RabbitMQ; start Docker or Podman first. Compose deploy checks need Docker.
 
 For the site:
 
@@ -86,7 +86,7 @@ Each challenge lives in `curriculum/tracks/<track>/challenges/<id>/`:
 - `solution/` holds only the files this challenge changes. A challenge's starter is the track's `app/` plus every earlier challenge's `starter/` and `solution/`, plus its own `starter/`.
 - `wrong/<name>/` is a deliberately wrong solution layered on top of the solution. It has to build and then fail a real check.
 
-Check types are `resource`, `reference`, `waitsFor`, `endpoint`, `env`, `healthCheck`, `parameter`, `volume` and `command` against the app model, `healthy` and `http` against the running app, and `tests`, which runs `dotnet test` on a project in the workspace. Set `mode: publish` to check the publish model instead (runtime checks aren't allowed there).
+Model checks: `resource`, `reference`, `waitsFor`, `endpoint`, `env`, `healthCheck`, `parameter`, `annotation`, `volume`, `command`. Runtime checks: `healthy`, `http`, `invoke`, `trace`. `tests` runs `dotnet test` in the workspace. Set `mode: publish` to inspect the publish model and, with `artifact` checks, the generated files. Use `mode: deploy` to run a local Docker Compose deployment and grade the deployed services with `http`.
 
 Grade behavior, not the look of the wiring. A check list that a plausible wrong answer passes isn't done. What's available:
 
@@ -94,14 +94,23 @@ Grade behavior, not the look of the wiring. A check list that a plausible wrong 
 - `waitsFor` with `kind: completion` requires `WaitForCompletion` instead of `WaitFor`.
 - `resource` takes `project`, the project file it has to run (`Bazaar.Api/Bazaar.Api.csproj`), so swapping two projects fails.
 - `endpoint` with `port: 0` requires a port Aspire picks, not a fixed one.
+- `healthCheck` with `path: /health` requires an HTTP probe for exactly `/health`, not just any health check.
+- `parameter` takes `required: false` to verify the app can leave the parameter unset. `required: true` rules out an optional parameter. Omit it if you only care that the parameter exists or is secret.
+- `annotation` takes `resource` and the annotation type name (`annotation: ExcludeFromMcpAnnotation`). Use `present: false` to rule the annotation out.
 - `volume` requires a named, writable volume.
-- `http` takes `method`, a JSON `body`, `json` (JSON Pointer to expected value, like `"/0/price": "12.5"`), `headers` (name to a substring of its value, or `""` to only require the header), `contains`, `notContains`, `maxSeconds` (the whole response has to arrive in time, for timeout budgets) and `within` (seconds to keep retrying, for work that finishes in the background). JSON values compare as JSON, so `[5, 1]` matches `[5,1]`; a JSON string matches the expected text exactly. The app starts once and runtime checks run in file order, so a `POST` can change state that the next `GET` checks. Runtime checks cost the learner about 20 seconds, so only add them when they grade behavior a model check can't.
-- `tests` takes `mutants`: folder names under the challenge's `mutants/`. Each folder is copied over a copy of the learner's workspace to put a bug in the app, and at least one of the learner's tests has to fail on it. Put a one-line description of the bug in `mutant.txt` in the folder; the learner sees it if their tests miss it.
-- Routes that only the checks use (say, one that changes a price so an `http` check can tell whether the cache served stale data) go in `Bazaar.Api/AcademyFixtures.cs`, which the app calls through `app.MapAcademyFixtures()`. Learners don't edit it, and `aspire-academy start` always replaces it, so ship your version in the challenge's `starter/`. Don't put a `starter/` file over anything the learner edits: when a workspace switches challenges, a provided file only replaces the learner's copy if they haven't changed it.
-- `wrongFails` in `challenge.yaml` maps a `wrong/` folder to exactly the check ids it fails. Every other check has to pass, so `verify` proves each wrong solution fails for the reason it was written for and not because, say, the app didn't start.
-- A workspace stays on one track. Starting a challenge in another track creates a sibling folder (`bazaar-<track>`) from that track's `app/`, because tracks 3-8 all branch off where track 2 ends.
+- `http` takes `method`, a JSON `body`, `requestHeaders` (name to value), `json` (JSON Pointer to expected value, like `"/0/price": "12.5"`), `headers` (name to a substring of its response value, or `""` to require only the header), `contains`, `notContains`, `maxSeconds` (deadline for the entire response) and `within` (seconds to keep retrying, for work that finishes in the background). JSON values compare as JSON, so `[5, 1]` matches `[5,1]`; a JSON string matches the expected text exactly. Runtime checks run in file order, so a `POST` can change state for the next `GET`.
+- `invoke` takes `resource` and `command`, either a custom command or `resource-stop`, `resource-start`, or `resource-restart`. Start and restart also wait for readiness. Set `within` to cap the command and its readiness wait (default 30 seconds).
+- `trace` observes spans exported during the run. Use `resource` to restrict the span to one service and `span` to match a substring of its name. `attributes` checks span and resource attributes by key and value (`""` means the key exists). `resources: [web, api, worker]` requires one trace containing spans from all three, not unrelated spans from each service. Trigger traffic with an earlier `http` check; `within` caps how long to wait for spans (default 10 seconds).
+- `artifact` takes a `path` relative to the publish output, like `docker-compose.yaml`. Use `contains` or `notContains` for text and `yaml` for comparisons by JSON Pointer (same rules as `http`'s `json`). `present: false` requires that the file doesn't exist, or, if `yaml` is set, that none of the listed pointers exists in the file.
+- In `mode: deploy`, the grader builds and deploys a separate Compose project and tears it down afterward. An `http` check uses `resource` and (optionally) `endpoint` to find the service's published host port; a port published only on the Compose network isn't enough.
+- `tests` takes `mutants`: folder names under the challenge's `mutants/`. Each folder overlays a copy of the learner's workspace to put a bug in the app. Tests must pass in an unmodified copy and fail inside the test body on each mutant; a busted fixture doesn't count. Put a one-line description in `mutant.txt`; the learner sees it if their tests miss the bug.
+- Routes that only the checks use (say, one that changes a price so an `http` check can tell whether the cache served stale data) go in `Bazaar.Api/AcademyFixtures.cs`, which the app calls through `app.MapAcademyFixtures()`. `aspire-academy start` refreshes shipped fixture files there and in the `Bazaar.Supplier` and `Bazaar.FakeModel` projects. Don't put an ordinary `starter/` file over anything the learner edits: when a workspace switches challenges, a provided file only replaces the learner's copy if they haven't changed it.
+- `wrongFails` in `challenge.yaml` maps a `wrong/` folder to exactly the check IDs it fails. `check` skips startup after a model failure; `verify` still runs independent checks so it can confirm that the wrong solution fails only where expected.
+- Starting a challenge in another track creates a sibling folder (`bazaar-<track>`) from that track's `app/`. `start --reset` instead replaces the workspace in place, moving the old files to the printed `.aspire-academy/backup-*` folder first.
 
-A track can have a `quiz.yaml`. Keep quizzes for things a challenge can't check, like why you'd pick one approach over another. Passing is 80%.
+### Maintainer grading commands
+
+`aspire-academy check` builds and runs code in the printed workspace as your user, including in MCP. Check only workspaces you trust. Use `check --quick` for model checks without recording a pass.
 
 Run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build of the tool at your edits.
 

@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace AspireAcademy.Api.Auth;
@@ -58,15 +59,15 @@ public sealed class GitHubClient(HttpClient http, IConfiguration configuration)
         request.Headers.UserAgent.ParseAdd("learnaspire.dev");
         using var response = await http.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<GitHubUser>(ct))!;
+        return await response.Content.ReadFromJsonAsync<GitHubUser>(ct) ?? throw new JsonException("Missing GitHub user.");
     }
 
-    async Task<T> PostFormAsync<T>(string url, Dictionary<string, string> form, CancellationToken ct)
+    async Task<T> PostFormAsync<T>(string url, Dictionary<string, string> form, CancellationToken ct) where T : class
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(form) };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var response = await http.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<T>(ct))!;
+        return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw new JsonException("Missing GitHub response.");
     }
 }

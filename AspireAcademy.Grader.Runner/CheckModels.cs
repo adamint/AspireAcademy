@@ -23,6 +23,13 @@ public sealed class CheckSpec
     public string? Value { get; set; }
     public string? Contains { get; set; }
     public bool? Secret { get; set; }
+    public bool? Required { get; set; }
+    public string? Annotation { get; set; }
+    public string? Command { get; set; }
+    public string? Span { get; set; }
+    public Dictionary<string, string>? Attributes { get; set; }
+    public List<string>? Resources { get; set; }
+    public Dictionary<string, string>? Yaml { get; set; }
     public string? Path { get; set; }
     public int? Status { get; set; }
     public string? Endpoint { get; set; }
@@ -41,6 +48,7 @@ public sealed class CheckSpec
     public Dictionary<string, string>? Json { get; set; }
     // http: required response headers. An empty value only requires the header to exist.
     public Dictionary<string, string>? Headers { get; set; }
+    public Dictionary<string, string>? RequestHeaders { get; set; }
     public string? NotContains { get; set; }
     // http: keep retrying for up to this many seconds, for state that changes in the background (a worker, a cache expiry).
     public int? Within { get; set; }
@@ -51,13 +59,14 @@ public sealed class CheckSpec
     public List<string>? Mutants { get; set; }
 
     [JsonIgnore]
-    public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http;
+    public bool IsRuntime => Type is CheckTypes.Healthy or CheckTypes.Http or CheckTypes.Invoke or CheckTypes.Trace;
 }
 
 public static class CheckModes
 {
     public const string Run = "run";
     public const string Publish = "publish";
+    public const string Deploy = "deploy";
 }
 
 public static class CheckTypes
@@ -69,14 +78,18 @@ public static class CheckTypes
     public const string Env = "env";
     public const string HealthCheck = "healthCheck";
     public const string Parameter = "parameter";
+    public const string Annotation = "annotation";
     public const string Healthy = "healthy";
     public const string Http = "http";
+    public const string Invoke = "invoke";
+    public const string Trace = "trace";
+    public const string Artifact = "artifact";
     public const string Volume = "volume";
     public const string Command = "command";
     // Runs `dotnet test` in the learner's workspace. The tool evaluates it, not the runner.
     public const string Tests = "tests";
 
-    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Healthy, Http, Volume, Command, Tests];
+    public static readonly string[] All = [Resource, Reference, WaitsFor, Endpoint, Env, HealthCheck, Parameter, Annotation, Healthy, Http, Invoke, Trace, Artifact, Volume, Command, Tests];
 }
 
 public sealed class CheckRequest
@@ -84,11 +97,26 @@ public sealed class CheckRequest
     public List<CheckSpec> Checks { get; set; } = [];
     public Dictionary<string, string> Parameters { get; set; } = [];
     public int RuntimeTimeoutSeconds { get; set; } = 90;
+    public bool Quick { get; set; }
+    public bool Verify { get; set; }
+    public string? CancellationPath { get; set; }
     // "publish" loads the model the way `aspire publish` and `aspire deploy` see it.
     public string Mode { get; set; } = CheckModes.Run;
 }
 
-public sealed record CheckResult(string Id, string Name, bool Passed, string? Message, string? Hint);
+public sealed record CheckResult(string Id, string Name, bool Passed, string? Message, string? Hint)
+{
+    public bool Skipped { get; init; }
+}
+
+public sealed class RunnerReport
+{
+    public List<CheckResult> Results { get; set; } = [];
+    public List<string> Warnings { get; set; } = [];
+    public TimeSpan Model { get; set; }
+    public TimeSpan Start { get; set; }
+    public TimeSpan Runtime { get; set; }
+}
 
 public static class RunnerJson
 {

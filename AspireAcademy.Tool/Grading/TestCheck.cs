@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using AspireAcademy.Grader.Runner;
 using AspireAcademy.Tool.Curriculum;
 
@@ -13,7 +14,8 @@ public static partial class TestCheck
     // A mutant folder's description file. It explains the bug to the learner and isn't copied into the workspace.
     public const string MutantDescriptionFile = "mutant.txt";
 
-    static readonly HashSet<string> NotCopied = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", ".git", "node_modules", "TestResults" };
+    static readonly HashSet<string> NotCopied = new(StringComparer.OrdinalIgnoreCase)
+        { "bin", "obj", ".git", "node_modules", "TestResults", ".venv", "venv", "__pycache__", ".aspire", ".aspire-academy" };
 
     public static async Task<CheckResult> RunAsync(CheckSpec check, Challenge challenge, string root, Action<string>? progress, CancellationToken ct)
     {
@@ -36,45 +38,104 @@ public static partial class TestCheck
             return Result(check, $"{passed} test(s) passed, expected at least {minimum}.");
         }
 
-        foreach (var mutant in check.Mutants ?? [])
+        if (check.Mutants is not { Count: > 0 })
         {
-            progress?.Invoke($"Running your tests against a broken copy of the app ({mutant})...");
-            var mutantDir = Path.Combine(challenge.MutantsDirectory, mutant);
-            var copy = Path.Combine(Path.GetTempPath(), "aspire-academy", "mutants", $"{challenge.Id}-{mutant}-{Guid.NewGuid():N}");
-            try
+            return Result(check, null);
+        }
+
+        var scratch = Path.Combine(ChallengeGrader.WorkDirectory, "mutants", Guid.NewGuid().ToString("N"));
+        try
+        {
+            progress?.Invoke("Checking that your tests pass in an unmodified copy...");
+            var baseline = await RunCopyAsync("baseline", null);
+            if (baseline.ExitCode != 0 || baseline.Tests.Count(t => t.Outcome == "Passed") < minimum ||
+                baseline.Tests.Any(t => t.Outcome == "Failed"))
             {
-                CopyTree(root, copy, skip: NotCopied);
-                CopyTree(mutantDir, copy, skip: new(StringComparer.OrdinalIgnoreCase) { MutantDescriptionFile });
-                var run = await ChallengeGrader.RunDotnetAsync(copy, ["test", Path.Combine(copy, check.Path ?? ""), "-nologo"], Timeout, ct);
-                var (mutantFailed, _) = ParseSummary(run.Output);
+                return Result(check, "Your tests didn't pass in an unmodified copy. Fix the test setup before grading mutants.");
+            }
+            var passing = baseline.Tests.Where(t => t.Outcome == "Passed").Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+            for (var i = 0; i < check.Mutants.Count; i++)
+            {
+                var mutant = check.Mutants[i];
+                progress?.Invoke($"Running your tests against a broken copy of the app ({mutant})...");
+                var mutantDir = Path.Combine(challenge.MutantsDirectory, mutant);
+                var run = await RunCopyAsync($"mutant-{i}", mutantDir);
                 if (run.ExitCode == -1)
                 {
                     return Result(check, $"Your tests timed out against a broken copy of the app ({mutant}), so the grader couldn't tell whether they catch it. Run `dotnet test {check.Path}` and make sure it finishes in a few minutes.");
                 }
-                if (mutantFailed == 0)
+                var failures = run.Tests.Where(t => t.Outcome == "Failed").ToList();
+                if (run.ExitCode == 0)
                 {
                     var what = File.Exists(Path.Combine(mutantDir, MutantDescriptionFile))
                         ? File.ReadAllText(Path.Combine(mutantDir, MutantDescriptionFile)).Trim()
                         : mutant;
-                    return Result(check, run.ExitCode == 0
-                        ? $"Your tests still pass when the app has this bug: {what}"
-                        : $"Your tests didn't run against the broken copy ({mutant}):\n{ChallengeGrader.SummarizeBuildErrors(run.Output)}");
+                    return Result(check, $"Your tests still pass when the app has this bug: {what}");
+                }
+                if (failures.Count == 0 || !passing.IsSubsetOf(run.Tests.Where(t => t.Outcome is "Passed" or "Failed").Select(t => t.Name)) ||
+                    failures.Any(t => !passing.Contains(t.Name) || !IsTestBodyFailure(t)))
+                {
+                    return Result(check, $"Your tests didn't finish against the broken copy ({mutant}) without a build, startup, or fixture error.");
                 }
             }
-            finally
+            return Result(check, null);
+        }
+        finally
+        {
+            if (Directory.Exists(scratch))
             {
-                try { Directory.Delete(copy, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                Directory.Delete(scratch, recursive: true);
             }
         }
-        return Result(check, null);
+
+        async Task<(int ExitCode, List<TestOutcome> Tests)> RunCopyAsync(string name, string? overlay)
+        {
+            var copy = Path.Combine(scratch, name);
+            CopyTree(root, copy, NotCopied);
+            if (overlay is not null)
+            {
+                CopyTree(overlay, copy, new(NotCopied, StringComparer.OrdinalIgnoreCase) { MutantDescriptionFile });
+            }
+            var report = Path.Combine(copy, "TestResults");
+            var run = await ChallengeGrader.RunDotnetAsync(copy,
+                ["test", Path.Combine(copy, check.Path ?? ""), "-nologo", "--logger", "trx", "--results-directory", report], Timeout, ct);
+            var tests = Directory.Exists(report)
+                ? Directory.EnumerateFiles(report, "*.trx").SelectMany(file => ParseTrx(XDocument.Load(file))).ToList()
+                : [];
+            return (run.ExitCode, tests);
+        }
     }
+
+    public sealed record TestOutcome(string Name, string Outcome, string Error, string Stack, string? Method);
+
+    public static IEnumerable<TestOutcome> ParseTrx(XDocument report)
+    {
+        var ns = report.Root!.Name.Namespace;
+        var definitions = report.Descendants(ns + "UnitTest").ToDictionary(
+            e => (string)e.Attribute("id")!, e => e.Element(ns + "TestMethod"));
+        foreach (var result in report.Descendants(ns + "UnitTestResult"))
+        {
+            var method = definitions.GetValueOrDefault((string?)result.Attribute("testId") ?? "");
+            var error = result.Descendants(ns + "ErrorInfo").FirstOrDefault();
+            yield return new((string?)result.Attribute("testName") ?? "", (string?)result.Attribute("outcome") ?? "",
+                (string?)error?.Element(ns + "Message") ?? "", (string?)error?.Element(ns + "StackTrace") ?? "",
+                method is null ? null : $"{(string?)method.Attribute("className")}.{(string?)method.Attribute("name")}");
+        }
+    }
+
+    public static bool IsTestBodyFailure(TestOutcome test) =>
+        test.Method is { } method && test.Stack.Contains($"{method}(", StringComparison.Ordinal) &&
+        !SetupFailure().IsMatch($"{test.Error}\n{test.Stack}");
+
+    [GeneratedRegex(@"fixture type|class fixture|collection fixture|InitializeAsync\(|DisposeAsync\(|WaitForResourceHealthyAsync\(|DistributedApplication\.StartAsync\(|Test host process crashed|OneTimeSetUp|SetUp\s*:", RegexOptions.IgnoreCase)]
+    private static partial Regex SetupFailure();
 
     static void CopyTree(string from, string to, HashSet<string> skip)
     {
         Directory.CreateDirectory(to);
-        foreach (var file in Directory.GetFiles(from).Where(f => !skip.Contains(Path.GetFileName(f))))
+        foreach (var file in new DirectoryInfo(from).EnumerateFiles().Where(f => !skip.Contains(f.Name) && f.LinkTarget is null))
         {
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)), overwrite: true);
+            file.CopyTo(Path.Combine(to, file.Name), overwrite: true);
         }
         foreach (var dir in new DirectoryInfo(from).GetDirectories().Where(d => !skip.Contains(d.Name) && d.LinkTarget is null))
         {

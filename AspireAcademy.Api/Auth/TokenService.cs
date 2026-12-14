@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AspireAcademy.Api.Data;
 using Microsoft.IdentityModel.Tokens;
 
 namespace AspireAcademy.Api.Auth;
@@ -10,6 +11,7 @@ namespace AspireAcademy.Api.Auth;
 public sealed class TokenService(IConfiguration configuration, TimeProvider time)
 {
     public const string Issuer = "learnaspire.dev";
+    public const string GenerationClaim = "account_generation";
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
 
     readonly byte[] key = Encoding.UTF8.GetBytes(configuration["Jwt:Key"]
@@ -17,12 +19,18 @@ public sealed class TokenService(IConfiguration configuration, TimeProvider time
 
     public SymmetricSecurityKey SigningKey => new(key);
 
-    public string IssueToken(string userId, string login)
+    public string IssueToken(UserDoc user)
     {
         var now = time.GetUtcNow().UtcDateTime;
         var token = new JwtSecurityToken(
             issuer: Issuer,
-            claims: [new Claim(JwtRegisteredClaimNames.Sub, userId), new Claim("login", login)],
+            claims:
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, user.Id),
+                new Claim("login", user.Login),
+                new Claim(GenerationClaim, user.AccountGeneration?.ToString("N")
+                    ?? throw new InvalidOperationException("The account has no generation.")),
+            ],
             notBefore: now,
             expires: now + Lifetime,
             signingCredentials: new SigningCredentials(SigningKey, SecurityAlgorithms.HmacSha256));
@@ -62,11 +70,4 @@ public sealed class TokenService(IConfiguration configuration, TimeProvider time
     byte[] Sign(byte[] payload) => HMACSHA256.HashData(key, (byte[])[.. "oauth-state:"u8, .. payload]);
 
     sealed record OAuthState(string ReturnTo, long Expires, string Nonce);
-}
-
-public static class ClaimsExtensions
-{
-    public static string UserId(this ClaimsPrincipal user) =>
-        user.FindFirstValue(JwtRegisteredClaimNames.Sub) ?? user.FindFirstValue(ClaimTypes.NameIdentifier)
-        ?? throw new InvalidOperationException("No user id claim.");
 }

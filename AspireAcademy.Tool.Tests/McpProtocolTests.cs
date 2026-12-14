@@ -13,14 +13,16 @@ public sealed class McpProtocolTests : IAsyncLifetime
     readonly string workspace = Path.Combine(Repo.TempDir(), "bazaar");
     McpClient client = null!;
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync() => client = await StartServerAsync(launchDir);
+
+    Task<McpClient> StartServerAsync(string workingDirectory)
     {
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Name = "aspire-academy",
             Command = "dotnet",
             Arguments = [ToolPath, "mcp"],
-            WorkingDirectory = launchDir,
+            WorkingDirectory = workingDirectory,
             EnvironmentVariables = new Dictionary<string, string?>
             {
                 ["ASPIRE_ACADEMY_HOME"] = home,
@@ -29,7 +31,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
                 ["DOTNET_CLI_UI_LANGUAGE"] = "en",
             },
         });
-        client = await McpClient.CreateAsync(transport);
+        return McpClient.CreateAsync(transport);
     }
 
     public async Task DisposeAsync() => await client.DisposeAsync();
@@ -55,9 +57,10 @@ public sealed class McpProtocolTests : IAsyncLifetime
         }
     }
 
-    async Task<string> CallAsync(string tool, Dictionary<string, object?>? args = null, IProgress<ProgressNotificationValue>? progress = null)
+    async Task<string> CallAsync(string tool, Dictionary<string, object?>? args = null,
+        IProgress<ProgressNotificationValue>? progress = null, McpClient? server = null)
     {
-        var result = await client.CallToolAsync(tool, args, progress);
+        var result = await (server ?? client).CallToolAsync(tool, args, progress);
         Assert.NotEqual(true, result.IsError);
         return string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
     }
@@ -65,7 +68,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
     [Fact]
     public void InitializeReportsServerAndTools()
     {
-        Assert.Equal("aspire-academy", client.ServerInfo.Name);
+        Assert.Equal("aspire-academy", client.ServerInfo?.Name);
         Assert.NotNull(client.ServerCapabilities.Tools);
     }
 
@@ -113,9 +116,14 @@ public sealed class McpProtocolTests : IAsyncLifetime
         Assert.Contains("FAIL  Has an AppHost project", failing);
 
         CopyDirectory(Path.Combine(Repo.Curriculum, "tracks", "01-basics", "challenges", "01-add-apphost", "solution"), workspace);
+        var quick = await CallAsync("run_check", new() { ["quick"] = true });
+        Assert.Contains("don't record a pass", quick);
+        Assert.Contains("Challenges passed: 0/", await CallAsync("get_progress"));
+
         var updates = new List<ProgressNotificationValue>();
         var passing = await CallAsync("run_check", progress: new SyncProgress(updates.Add));
         Assert.Contains("checks passed. 'basics-add-apphost' is done", passing);
+        Assert.Contains(updates, u => u.Message?.Contains(workspace, StringComparison.Ordinal) == true);
         Assert.Contains(updates, u => u.Message?.StartsWith("Building") == true);
 
         Assert.Contains("Challenges passed: 1/", await CallAsync("get_progress"));
@@ -138,6 +146,53 @@ public sealed class McpProtocolTests : IAsyncLifetime
     {
         Assert.True((await client.CallToolAsync("start_challenge", new Dictionary<string, object?>())).IsError);
         Assert.True((await client.CallToolAsync("get_hint", new Dictionary<string, object?> { ["number"] = "two" })).IsError);
+        Assert.True((await client.CallToolAsync("start_challenge", new Dictionary<string, object?>
+            { ["id"] = "basics-add-apphost", ["reset"] = true, ["confirm"] = "yes" })).IsError);
+    }
+
+    [Fact]
+    public async Task ChecksUseTheNewTrackEvenWhenLaunchedInsideTheOldWorkspace()
+    {
+        await CallAsync("start_challenge", new() { ["id"] = "basics-add-apphost", ["directory"] = workspace });
+        await using var inside = await StartServerAsync(workspace);
+        await CallAsync("start_challenge", new() { ["id"] = "config-endpoints" }, server: inside);
+        var sibling = Path.Combine(Path.GetDirectoryName(workspace)!, "bazaar-config");
+        var invalidProject = Path.Combine(sibling, "Invalid.csproj");
+        File.WriteAllText(invalidProject, "<");
+
+        var check = await CallAsync("run_check", server: inside);
+
+        // macOS resolves /var to /private/var, so compare without that prefix.
+        var shown = check.Replace("/private/var/", "/var/");
+        Assert.StartsWith($"Checking 'config-endpoints' in {sibling.Replace("/private/var/", "/var/")}", shown);
+        Assert.Contains(invalidProject.Replace("/private/var/", "/var/"), shown);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task ResetRequiresConfirmation(bool? confirm)
+    {
+        await CallAsync("start_challenge", new() { ["id"] = "basics-add-apphost", ["directory"] = workspace });
+        var learnerFile = Path.Combine(workspace, "mine.txt");
+        File.WriteAllText(learnerFile, "my work");
+        var args = new Dictionary<string, object?> { ["id"] = "basics-add-apphost", ["reset"] = true };
+        if (confirm.HasValue)
+        {
+            args["confirm"] = confirm.Value;
+        }
+
+        var refused = await client.CallToolAsync("start_challenge", args);
+        Assert.True(refused.IsError);
+        Assert.Contains("confirm: true", Assert.IsType<TextContentBlock>(Assert.Single(refused.Content)).Text);
+        Assert.True(File.Exists(learnerFile));
+
+        args["confirm"] = true;
+        var reset = await CallAsync("start_challenge", args);
+        var backup = Assert.Single(Directory.GetDirectories(Path.Combine(workspace, ".aspire-academy"), "backup-*"));
+        Assert.Contains(backup, reset);
+        Assert.Equal("my work", File.ReadAllText(Path.Combine(backup, "mine.txt")));
+        Assert.False(File.Exists(learnerFile));
     }
 
     static void CopyDirectory(string from, string to)

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Text.Json;
 using AspireAcademy.Tool.Curriculum;
 
@@ -7,6 +9,7 @@ namespace AspireAcademy.Tool.Workspace;
 public sealed class LearnerWorkspace
 {
     public const string MarkerFile = ".aspire-academy.json";
+    public const string MetadataDirectory = ".aspire-academy";
     public const string DefaultFolder = "bazaar";
 
     public required string Root { get; init; }
@@ -23,8 +26,16 @@ public sealed class LearnerWorkspace
             var marker = Path.Combine(dir.FullName, MarkerFile);
             if (File.Exists(marker))
             {
-                var state = JsonSerializer.Deserialize<MarkerState>(File.ReadAllText(marker), JsonOptions);
-                return new LearnerWorkspace { Root = dir.FullName, ChallengeId = state?.Challenge };
+                try
+                {
+                    var state = JsonSerializer.Deserialize<MarkerState>(File.ReadAllText(marker), JsonOptions)
+                        ?? throw new JsonException("Expected a workspace object.");
+                    return new LearnerWorkspace { Root = dir.FullName, ChallengeId = state.Challenge };
+                }
+                catch (JsonException e)
+                {
+                    throw new InvalidDataException($"Invalid workspace marker: {marker}", e);
+                }
             }
         }
         return null;
@@ -45,8 +56,11 @@ public static class Materializer
 {
     // Grader-owned fixture files (routes a challenge's checks drive). Learners don't edit them, so `start` always replaces them.
     public const string FixtureFileName = "AcademyFixtures.cs";
+    static readonly HashSet<string> FixtureProjects = new(StringComparer.Ordinal)
+        { "Bazaar.Supplier", "Bazaar.FakeModel" };
 
-    static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", "node_modules", ".git", ".vs" };
+    static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
+        { "bin", "obj", "node_modules", ".git", ".vs", LearnerWorkspace.MetadataDirectory };
 
     // Each challenge's starter/ (files it provides) and solution/ (what the learner changes) hold only what's new,
     // so the starter for challenge N is the track's app plus starters and solutions 1..N-1 plus starter N,
@@ -109,35 +123,39 @@ public static class Materializer
     public static (List<string> Added, List<string> Differing) AddProvidedFiles(Challenge challenge, string root)
     {
         List<string> added = [], differing = [];
-        var shipped = Layers(challenge, includeOwnSolution: false).Where(d => d != challenge.StarterDirectory).ToList();
-        // Only within a track: a new track starts in its own workspace (see Academy.Start).
-        string[] sources = [challenge.StarterDirectory];
-        foreach (var directory in sources.Where(Directory.Exists))
+        var layers = Layers(challenge, includeOwnSolution: false).Where(Directory.Exists).ToList();
+        var fixtures = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var directory in layers)
         {
-            foreach (var source in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            foreach (var source in ShippedFiles(directory))
             {
                 var relative = Path.GetRelativePath(directory, source);
-                if (relative.Split(Path.DirectorySeparatorChar).Any(SkippedDirectories.Contains))
+                var parts = relative.Split(Path.DirectorySeparatorChar);
+                if (parts[^1] == FixtureFileName || (parts.Length > 1 && FixtureProjects.Contains(parts[0])))
+                {
+                    fixtures[relative] = source;
+                    continue;
+                }
+                if (directory != challenge.StarterDirectory)
                 {
                     continue;
                 }
                 var target = Path.Combine(root, relative);
-                if (Path.GetFileName(relative) == FixtureFileName)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    Replace(source, target);
-                    continue;
-                }
                 if (!File.Exists(target))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     Replace(source, target);
                     added.Add(relative);
                 }
-                else if (directory == challenge.StarterDirectory && File.ReadAllText(target) != File.ReadAllText(source))
+                else
                 {
-                    var current = File.ReadAllText(target);
-                    if (shipped.Select(d => Path.Combine(d, relative)).Any(f => File.Exists(f) && File.ReadAllText(f) == current))
+                    var current = ReadNormalized(target);
+                    if (current == ReadNormalized(source))
+                    {
+                        continue;
+                    }
+                    if (layers.Where(d => d != challenge.StarterDirectory).Select(d => Path.Combine(d, relative))
+                        .Any(f => File.Exists(f) && ReadNormalized(f) == current))
                     {
                         Replace(source, target);
                         added.Add(relative);
@@ -149,8 +167,21 @@ public static class Materializer
                 }
             }
         }
+        foreach (var (relative, source) in fixtures)
+        {
+            var target = Path.Combine(root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            Replace(source, target);
+        }
         return (added, differing);
     }
+
+    static IEnumerable<string> ShippedFiles(string directory) =>
+        Directory.EnumerateFiles(directory).Concat(Directory.EnumerateDirectories(directory)
+            .Where(dir => !SkippedDirectories.Contains(Path.GetFileName(dir)))
+            .SelectMany(ShippedFiles));
+
+    static string ReadNormalized(string path) => File.ReadAllText(path).ReplaceLineEndings("\n");
 
     // File.Copy keeps the source's timestamp, which can be older than the build output, and then an incremental
     // build skips the new file. Stamp it so the next build picks it up.
@@ -160,17 +191,92 @@ public static class Materializer
         File.SetLastWriteTimeUtc(target, DateTime.UtcNow);
     }
 
-    // Clears a workspace before --reset, keeping git history.
-    public static void Clear(string root)
+    public static string BackUp(string root)
     {
-        // A .git file (worktrees, submodules) points at the repository, so it stays too.
-        foreach (var file in Directory.GetFiles(root).Where(f => Path.GetFileName(f) != ".git"))
+        var metadata = new DirectoryInfo(Path.Combine(root, LearnerWorkspace.MetadataDirectory));
+        if (metadata.LinkTarget is not null)
         {
-            File.Delete(file);
+            throw new IOException($"Can't back up the workspace: {metadata.FullName} is a symbolic link.");
         }
-        foreach (var dir in Directory.GetDirectories(root).Where(d => Path.GetFileName(d) != ".git"))
+        var backup = metadata.CreateSubdirectory($"backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
+        try
         {
-            Directory.Delete(dir, recursive: true);
+            foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
+            {
+                if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)
+                    || entry.Name.Equals(LearnerWorkspace.MetadataDirectory, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                var destination = Path.Combine(backup.FullName, entry.Name);
+                if (entry is DirectoryInfo directory)
+                {
+                    directory.MoveTo(destination);
+                }
+                else
+                {
+                    ((FileInfo)entry).MoveTo(destination);
+                }
+            }
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"Couldn't back up the workspace. Files already moved are in {backup.FullName}.", e);
+        }
+        return backup.FullName;
+    }
+
+    public static string? InitializeGit(string root)
+    {
+        try
+        {
+            if (!RunGit(root, "init", "--quiet"))
+            {
+                return "Couldn't initialize Git. The starter files are ready.";
+            }
+            var info = Directory.CreateDirectory(Path.Combine(root, ".git", "info"));
+            File.AppendAllText(Path.Combine(info.FullName, "exclude"), $"\n/{LearnerWorkspace.MetadataDirectory}/\n");
+            if (!RunGit(root, "add", "--all")
+                || !RunGit(root, "-c", "user.name=Aspire Academy", "-c", "user.email=academy@learnaspire.dev",
+                    "-c", "commit.gpgSign=false", "-c", "core.hooksPath=.aspire-academy/no-hooks",
+                    "commit", "--quiet", "-m", "Add Aspire Academy starter"))
+            {
+                return "Couldn't commit the starter. The files are ready.";
+            }
+        }
+        catch (Win32Exception)
+        {
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "Couldn't set up Git. The starter files are ready.";
+        }
+        return null;
+    }
+
+    static bool RunGit(string root, params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var name in new[] { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES" })
+        {
+            startInfo.Environment.Remove(name);
+        }
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+        using var git = Process.Start(startInfo)!;
+        var output = git.StandardOutput.ReadToEndAsync();
+        var errors = git.StandardError.ReadToEndAsync();
+        git.WaitForExit();
+        Task.WaitAll(output, errors);
+        return git.ExitCode == 0;
     }
 }

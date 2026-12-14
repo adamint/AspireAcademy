@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using AspireAcademy.Tool.Curriculum;
 
 namespace AspireAcademy.Tool.Progress;
 
@@ -12,6 +11,8 @@ public sealed class Credentials
     public string Token { get; set; } = "";
     public string Login { get; set; } = "";
 
+    internal string AccountKey => $"{Api.TrimEnd('/')}\n{Login.ToLowerInvariant()}";
+
     static string FilePath => Path.Combine(LocalProgress.HomeDirectory, "auth.json");
     static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -19,9 +20,10 @@ public sealed class Credentials
     {
         try
         {
-            return File.Exists(FilePath) ? JsonSerializer.Deserialize<Credentials>(File.ReadAllText(FilePath), JsonOptions) : null;
+            var credentials = JsonSerializer.Deserialize<Credentials>(LocalProgress.ReadSnapshot(FilePath), JsonOptions);
+            return credentials is { Api.Length: > 0, Token.Length: > 0, Login.Length: > 0 } ? credentials : null;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
         }
@@ -36,6 +38,7 @@ public sealed class Credentials
 // Talks to the learnaspire.dev API. Everything here is optional: the tool works offline and syncs later.
 public sealed class AcademyApi(HttpClient http)
 {
+    public const string SignInUnavailable = "Sign-in isn't available. You can still learn and save progress locally.";
     public static string DefaultBaseUrl =>
         Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_API") is { Length: > 0 } overridden
             ? overridden.TrimEnd('/')
@@ -58,7 +61,7 @@ public sealed class AcademyApi(HttpClient http)
 
     public async Task<Credentials> LoginWithDeviceFlowAsync(string baseUrl, Action<DeviceStart> prompt, CancellationToken ct)
     {
-        var start = await ReadAsync<DeviceStart>(await http.PostAsync($"{baseUrl}/auth/device/start", null, ct), ct);
+        var start = await ReadAsync<DeviceStart>(await http.PostAsync($"{baseUrl}/auth/device/start", null, ct), ct, signingIn: true);
         prompt(start);
         var interval = TimeSpan.FromSeconds(Math.Max(start.Interval, 5));
         var deadline = DateTimeOffset.UtcNow.AddSeconds(start.ExpiresIn);
@@ -95,7 +98,7 @@ public sealed class AcademyApi(HttpClient http)
             }
             else if (poll?.Status != "pending")
             {
-                throw new InvalidOperationException($"Sign-in failed: {poll?.Error ?? statusCode.ToString()}.");
+                throw new InvalidOperationException($"GitHub sign-in didn't complete ({poll?.Error ?? statusCode.ToString()}). Your local progress is kept.");
             }
         }
         throw new TimeoutException("The sign-in code expired. Run `aspire-academy login` again.");
@@ -104,18 +107,19 @@ public sealed class AcademyApi(HttpClient http)
     // Development-only shortcut that the API enables with Auth:AllowDevLogin.
     public async Task<Credentials> DevLoginAsync(string baseUrl, string login, CancellationToken ct)
     {
-        var result = await ReadAsync<PollResult>(await http.PostAsJsonAsync($"{baseUrl}/auth/dev", new { login }, ct), ct);
+        var result = await ReadAsync<PollResult>(await http.PostAsJsonAsync($"{baseUrl}/auth/dev", new { login }, ct), ct, signingIn: true);
         return new Credentials { Api = baseUrl, Token = result.Token!, Login = result.Login ?? login };
     }
 
-    public async Task<SyncResult> SubmitAsync(Credentials credentials, string challengeId, IEnumerable<(string Id, bool Passed)> results, CancellationToken ct)
+    public async Task<SyncResult> SubmitAsync(Credentials credentials, string challengeId, LocalProgress.PassEvidence evidence, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{credentials.Api}/api/me/challenges/{Uri.EscapeDataString(challengeId)}/results")
         {
             Content = JsonContent.Create(new
             {
-                results = results.Select(r => new { id = r.Id, passed = r.Passed }),
-                toolVersion = ToolVersion,
+                results = evidence.CheckIds.Select(id => new { id, passed = true }),
+                toolVersion = evidence.ToolVersion,
+                catalogRevision = evidence.CatalogRevision,
             }),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.Token);
@@ -129,7 +133,7 @@ public sealed class AcademyApi(HttpClient http)
         return await ReadAsync<JsonElement>(await http.SendAsync(request, ct), ct);
     }
 
-    static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
+    static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct, bool signingIn = false)
     {
         using (response)
         {
@@ -139,13 +143,12 @@ public sealed class AcademyApi(HttpClient http)
             }
             if (!response.IsSuccessStatusCode)
             {
-                throw new HttpRequestException($"{(int)response.StatusCode} from {response.RequestMessage?.RequestUri}: {await response.Content.ReadAsStringAsync(ct)}");
+                var message = signingIn && response.StatusCode == HttpStatusCode.ServiceUnavailable
+                    ? SignInUnavailable
+                    : $"learnaspire.dev returned HTTP {(int)response.StatusCode} ({response.StatusCode}).";
+                throw new HttpRequestException(message, null, response.StatusCode);
             }
-            return (await response.Content.ReadFromJsonAsync<T>(ct))!;
+            return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw new JsonException("learnaspire.dev returned an empty response.");
         }
     }
-
-    // A challenge passed offline was graded the same way, so it's submitted as all checks passing.
-    public static IEnumerable<(string Id, bool Passed)> AllPassed(Challenge challenge) =>
-        new[] { "apphost", "builds" }.Concat(challenge.Checks.Select(c => c.Id)).Select(id => (id, true));
 }

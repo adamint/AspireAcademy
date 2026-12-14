@@ -12,9 +12,21 @@ namespace AspireAcademy.Tool.Grading;
 
 public sealed record GradeReport(string ChallengeId, List<CheckResult> Results)
 {
-    public bool Passed => Results.Count > 0 && Results.All(r => r.Passed);
+    public bool Passed => !Quick && Results.Count > 0 && Results.All(r => r.Passed);
+    public bool Quick { get; init; }
+    public GradeTimings Timings { get; } = new();
+    public List<string> Warnings { get; } = [];
 
     public string? SyncNote { get; set; }
+}
+
+public sealed class GradeTimings
+{
+    public TimeSpan Build { get; internal set; }
+    public TimeSpan Model { get; internal set; }
+    public TimeSpan Start { get; internal set; }
+    public TimeSpan Runtime { get; internal set; }
+    public TimeSpan Tests { get; internal set; }
 }
 
 public sealed record AppHostProject(string ProjectPath, string AssemblyName, string AspireVersion);
@@ -28,7 +40,8 @@ public static partial class AppHostLocator
 {
     public const string DefaultAspireVersion = "17.0.1";
 
-    static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", "node_modules", ".git", ".vs" };
+    static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase)
+        { "bin", "obj", "node_modules", ".git", ".vs", ".venv", "venv", "__pycache__", ".aspire", ".aspire-academy" };
 
     public static List<AppHostProject> Find(string root)
     {
@@ -120,9 +133,24 @@ public static partial class ChallengeGrader
     public static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(5);
 
-    public static async Task<GradeReport> GradeAsync(Challenge challenge, string root, Action<string>? progress = null, CancellationToken ct = default)
+    public static async Task<GradeReport> GradeAsync(Challenge challenge, string root, Action<string>? progress = null, CancellationToken ct = default, bool quick = false)
+        => await GradeAsync(challenge, root, progress, ct, quick, verify: false);
+
+    internal static async Task<GradeReport> GradeAsync(Challenge challenge, string root, Action<string>? progress, CancellationToken ct, bool quick, bool verify)
     {
         var results = new List<CheckResult>();
+        var report = new GradeReport(challenge.Id, results) { Quick = quick };
+        if (challenge.Mode is not (CheckModes.Run or CheckModes.Publish or CheckModes.Deploy))
+        {
+            results.Add(new("mode", "Supported grading mode", false, $"Unknown grading mode '{challenge.Mode}'.", null));
+            return report;
+        }
+        var unknown = challenge.Checks.Where(check => !CheckTypes.All.Contains(check.Type)).ToList();
+        if (unknown.Count > 0)
+        {
+            results.AddRange(unknown.Select(check => new CheckResult(check.Id, check.Name, false, $"Unknown check type '{check.Type}'.", check.Hint)));
+            return report;
+        }
         List<AppHostProject> appHosts;
         try
         {
@@ -132,7 +160,7 @@ public static partial class ChallengeGrader
         {
             results.Add(new CheckResult("apphost", "Has an AppHost project", false, e.Message,
                 $"Fix the XML in {Path.GetRelativePath(root, e.ProjectPath)}. A missing closing tag is the usual cause."));
-            return new GradeReport(challenge.Id, results);
+            return report;
         }
         if (appHosts.Count != 1)
         {
@@ -141,7 +169,7 @@ public static partial class ChallengeGrader
                 : $"Found {appHosts.Count} AppHost projects. Keep one per workspace: {string.Join(", ", appHosts.Select(a => Path.GetRelativePath(root, a.ProjectPath)))}.";
             results.Add(new CheckResult("apphost", "Has an AppHost project", false, message,
                 "Run `aspire init` in the workspace to create one."));
-            return new GradeReport(challenge.Id, results);
+            return report;
         }
 
         var appHost = appHosts[0];
@@ -150,56 +178,125 @@ public static partial class ChallengeGrader
             results.Add(new CheckResult("apphost", "Has an AppHost project", false,
                 $"{Path.GetFileName(appHost.ProjectPath)} sets its Aspire version or assembly name with an MSBuild property, which the grader can't evaluate.",
                 "Use a literal version on the Aspire.Hosting.AppHost PackageReference (for example Version=\"17.0.1\") and a literal AssemblyName."));
-            return new GradeReport(challenge.Id, results);
+            return report;
         }
         results.Add(new CheckResult("apphost", "Has an AppHost project", true, null, null));
+        if (!quick && await GetCliWarningAsync(root, appHost.AspireVersion, ct) is { } warning)
+        {
+            report.Warnings.Add(warning);
+        }
 
         // The CLI and the MCP server share one check project per AppHost, so only one check runs at a time.
         await using var checkLock = await LockCheckProjectAsync(appHost, () => progress?.Invoke("Waiting for another check of this AppHost to finish..."), ct);
+        ExpireCheckProjects();
         progress?.Invoke($"Building {Path.GetFileName(appHost.ProjectPath)} (Aspire {appHost.AspireVersion})...");
+        var clock = Stopwatch.StartNew();
         var checkDir = GenerateCheckProject(appHost);
         var build = await RunDotnetAsync(checkDir, ["build", "Check.csproj", "-nologo", "-v", "q", "-clp:NoSummary"], BuildTimeout, ct);
+        report.Timings.Build = clock.Elapsed;
         if (build.ExitCode != 0)
         {
             results.Add(new CheckResult("builds", "The app builds", false, SummarizeBuildErrors(build.Output),
                 "Run `dotnet build` on the AppHost to see the full output."));
-            return new GradeReport(challenge.Id, results);
+            return report;
         }
         results.Add(new CheckResult("builds", "The app builds", true, null, null));
 
+        var cancellationPath = Path.Combine(checkDir, "cancel");
         var request = new CheckRequest
         {
             Checks = [.. challenge.Checks.Where(c => c.Type != CheckTypes.Tests)],
             Parameters = challenge.Parameters,
             Mode = challenge.Mode,
+            Quick = quick,
+            Verify = verify,
+            RuntimeTimeoutSeconds = challenge.Mode == CheckModes.Deploy ? 210 : 90,
+            CancellationPath = cancellationPath,
         };
         var requestPath = Path.Combine(checkDir, "request.json");
         var resultsPath = Path.Combine(checkDir, "results.json");
-        File.Delete(resultsPath);
-        await File.WriteAllTextAsync(requestPath, JsonSerializer.Serialize(request, RunnerJson.Options), ct);
-
-        progress?.Invoke(challenge.Checks.Any(c => c.IsRuntime) ? "Starting the app and running checks..." : "Running checks...");
-        var run = await RunDotnetAsync(checkDir, ["run", "--no-build", "--project", "Check.csproj", "--", requestPath, resultsPath], RunTimeout, ct);
-        if (!File.Exists(resultsPath))
+        try
         {
-            results.Add(new CheckResult("loads", "The AppHost loads", false, LastLines(run.Output, 15),
-                "The AppHost threw while building its model. Run it with `aspire run` to see the error."));
-            return new GradeReport(challenge.Id, results);
+            File.Delete(resultsPath);
+            File.Delete(cancellationPath);
+            File.Delete(requestPath);
+            var requestOptions = new FileStreamOptions { Access = FileAccess.Write, Mode = FileMode.CreateNew, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows())
+            {
+                requestOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+            await using (var stream = new FileStream(requestPath, requestOptions))
+            {
+                await JsonSerializer.SerializeAsync(stream, request, RunnerJson.Options, ct);
+            }
+            progress?.Invoke(!quick && challenge.Checks.Any(c => c.IsRuntime) ? "Checking the model, then starting the app..." : "Running checks...");
+            var run = await RunProcessAsync("dotnet", checkDir, ["run", "--no-build", "--project", "Check.csproj", "--", requestPath, resultsPath], RunTimeout, ct,
+                cancellationPath, TimeSpan.FromSeconds(challenge.Mode == CheckModes.Deploy ? 48 : 5));
+            if (!File.Exists(resultsPath))
+            {
+                results.Add(new("loads", "The AppHost loads", false, run.ExitCode == -1 ? "The grader timed out loading or running the app." : "The grader didn't get results from the AppHost.",
+                    "Run `aspire run` to see the error."));
+                return report;
+            }
+            var runner = JsonSerializer.Deserialize<RunnerReport>(await File.ReadAllTextAsync(resultsPath, ct), RunnerJson.Options);
+            if (runner is not null)
+            {
+                results.AddRange(runner.Results);
+                report.Warnings.AddRange(runner.Warnings);
+                report.Timings.Model = runner.Model;
+                report.Timings.Start = runner.Start;
+                report.Timings.Runtime = runner.Runtime;
+            }
         }
-
-        results.AddRange(JsonSerializer.Deserialize<List<CheckResult>>(await File.ReadAllTextAsync(resultsPath, ct), RunnerJson.Options) ?? []);
-
+        finally
+        {
+            File.Delete(requestPath);
+            File.Delete(resultsPath);
+            File.Delete(cancellationPath);
+        }
+        clock.Restart();
         foreach (var check in challenge.Checks.Where(c => c.Type == CheckTypes.Tests))
         {
+            if (quick || results.Any(r => r.Id == "preflight" || r.Skipped))
+            {
+                results.Add(new(check.Id, check.Name, false, quick ? "Skipped: quick check runs only model checks" : "Skipped: earlier checks failed", null) { Skipped = true });
+                continue;
+            }
             progress?.Invoke($"Running your tests ({check.Path})...");
             results.Add(await TestCheck.RunAsync(check, challenge, root, progress, ct));
         }
-        return new GradeReport(challenge.Id, results);
+        report.Timings.Tests = clock.Elapsed;
+        return report;
     }
 
+    static async Task<string?> GetCliWarningAsync(string root, string required, CancellationToken ct)
+    {
+        try
+        {
+            var result = await RunProcessAsync("aspire", root, ["--version"], TimeSpan.FromSeconds(4), ct);
+            var version = VersionNumber().Match(result.Output).Value;
+            return result.ExitCode == 0 && Version.TryParse(version, out var installed) &&
+                Version.TryParse(VersionNumber().Match(required).Value, out var package) && installed < package
+                ? $"Aspire CLI {installed} is older than the AppHost package ({required}). Run `aspire update --self`."
+                : null;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    [GeneratedRegex(@"(?<!\d)\d+\.\d+\.\d+(?!\d)")]
+    private static partial Regex VersionNumber();
+
+    internal static string WorkDirectory =>
+        Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_WORK_ROOT") ?? Path.Combine(Path.GetTempPath(), "aspire-academy");
+
+    const string CacheVersion = "v2";
+
     static string CheckDirectory(AppHostProject appHost) =>
-        Path.Combine(Path.GetTempPath(), "aspire-academy",
-            $"check-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(appHost.ProjectPath)))[..12]}");
+        Path.Combine(WorkDirectory, "check-cache",
+            $"check-{CacheVersion}-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(appHost.ProjectPath)))[..12]}");
 
     static async Task<FileStream> LockCheckProjectAsync(AppHostProject appHost, Action onWait, CancellationToken ct)
     {
@@ -211,7 +308,7 @@ public static partial class ChallengeGrader
         {
             try
             {
-                return new FileStream(Path.Combine(dir, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                return new FileStream($"{dir}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
             catch (IOException)
             {
@@ -225,12 +322,42 @@ public static partial class ChallengeGrader
         }
     }
 
+    static void ExpireCheckProjects()
+    {
+        var cache = Path.Combine(WorkDirectory, "check-cache");
+        foreach (var dir in new DirectoryInfo(cache).EnumerateDirectories("check-*"))
+        {
+            if (dir.LinkTarget is not null || dir.LastWriteTimeUtc >= DateTime.UtcNow.AddDays(-14))
+            {
+                continue;
+            }
+            TryDeleteCheckDirectory(dir.FullName);
+        }
+    }
+
+    internal static void RemoveCheckProject(AppHostProject project) => TryDeleteCheckDirectory(CheckDirectory(project));
+
+    static void TryDeleteCheckDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                using var checkLock = new FileStream($"{directory}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     // The check project lives in the temp dir so the learner's Directory.Build.props, central package
     // management and solution files don't affect it.
     public static string GenerateCheckProject(AppHostProject appHost)
     {
         var dir = CheckDirectory(appHost);
         Directory.CreateDirectory(dir);
+        Directory.SetLastWriteTimeUtc(dir, DateTime.UtcNow);
 
         WriteIfChanged(Path.Combine(dir, "Directory.Build.props"), "<Project />\n");
         WriteIfChanged(Path.Combine(dir, "Directory.Build.targets"), "<Project />\n");
@@ -247,6 +374,7 @@ public static partial class ChallengeGrader
                 <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
               </PropertyGroup>
               <ItemGroup>
+                <FrameworkReference Include="Microsoft.AspNetCore.App" />
                 <PackageReference Include="Aspire.Hosting.Testing" Version="{SecurityElement.Escape(appHost.AspireVersion)}" />
                 <ProjectReference Include="{SecurityElement.Escape(appHost.ProjectPath)}" />
               </ItemGroup>
@@ -295,8 +423,23 @@ public static partial class ChallengeGrader
     private static partial Regex BuildErrorProjectSuffix();
 
     internal static async Task<(int ExitCode, string Output)> RunDotnetAsync(string workingDirectory, string[] args, TimeSpan timeout, CancellationToken ct)
+        => await RunProcessAsync("dotnet", workingDirectory, args, timeout, ct);
+
+    static readonly HashSet<string> EnvironmentKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        var psi = new ProcessStartInfo("dotnet")
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMP", "TEMP", "TMPDIR", "USERPROFILE", "APPDATA",
+        "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemDrive", "SystemRoot", "windir", "ComSpec", "PATHEXT",
+        "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_HOST_PATH", "SDKMAN_DIR",
+        "NUGET_SOURCE", "NUGET_PACKAGES", "NUGET_HTTP_CACHE_PATH", "NUGET_SCRATCH", "NUGET_PLUGINS_CACHE_PATH", "NPM_CONFIG_REGISTRY",
+        "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "ASPIRE_CONTAINER_RUNTIME",
+        "ASPIRE_ACADEMY_WORK_ROOT", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    };
+
+    static async Task<(int ExitCode, string Output)> RunProcessAsync(string executable, string workingDirectory, string[] args, TimeSpan timeout, CancellationToken ct,
+        string? cancellationPath = null, TimeSpan? exitGrace = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var psi = new ProcessStartInfo(executable)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -307,14 +450,18 @@ public static partial class ChallengeGrader
         {
             psi.ArgumentList.Add(arg);
         }
+        foreach (var key in psi.Environment.Keys.Where(k => !EnvironmentKeys.Contains(k)).ToList())
+        {
+            psi.Environment.Remove(key);
+        }
         // English output keeps build error parsing predictable.
         psi.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         psi.Environment["DOTNET_NOLOGO"] = "1";
 
         using var process = Process.Start(psi)!;
         var output = new StringBuilder();
-        var stdout = PumpAsync(process.StandardOutput, output);
-        var stderr = PumpAsync(process.StandardError, output);
+        using var pumping = new CancellationTokenSource();
+        var pumps = Task.WhenAll(PumpAsync(process.StandardOutput, output, pumping.Token), PumpAsync(process.StandardError, output, pumping.Token));
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
         try
@@ -323,32 +470,75 @@ public static partial class ChallengeGrader
         }
         catch (OperationCanceledException)
         {
-            process.Kill(entireProcessTree: true);
-            output.AppendLine($"Timed out after {timeout.TotalMinutes:0} minutes.");
-            return (-1, output.ToString());
+            if (cancellationPath is not null && !process.HasExited)
+            {
+                try
+                {
+                    // Give the runner time to stop the AppHost or tear down its Compose project.
+                    await File.WriteAllTextAsync(cancellationPath, "");
+                    await process.WaitForExitAsync().WaitAsync(exitGrace!.Value);
+                }
+                catch (TimeoutException) { }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            await DrainAsync(Task.WhenAll(process.WaitForExitAsync(), pumps), pumping);
+            ct.ThrowIfCancellationRequested();
+            lock (output)
+            {
+                output.AppendLine($"Timed out after {timeout.TotalSeconds:0} seconds.");
+                return (-1, output.ToString());
+            }
         }
-        try
-        {
-            // A child process (an app the AppHost started, say) can keep the pipes open after dotnet exits.
-            await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(10), ct);
-        }
-        catch (TimeoutException)
-        {
-        }
+        await DrainAsync(pumps, pumping);
+        ct.ThrowIfCancellationRequested();
         lock (output)
         {
             return (process.ExitCode, output.ToString());
         }
     }
 
-    static async Task PumpAsync(StreamReader reader, StringBuilder output)
+    static async Task DrainAsync(Task task, CancellationTokenSource pumping)
     {
-        while (await reader.ReadLineAsync() is { } line)
+        try
         {
-            lock (output)
+            await task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        catch (TimeoutException)
+        {
+            pumping.Cancel();
+            try { await task.WaitAsync(TimeSpan.FromSeconds(1)); }
+            catch (TimeoutException) { }
+        }
+    }
+
+    static async Task PumpAsync(StreamReader reader, StringBuilder output, CancellationToken ct)
+    {
+        const int maxTail = 128 * 1024;
+        var buffer = new char[4096];
+        try
+        {
+            for (int count; (count = await reader.ReadAsync(buffer, ct)) != 0;)
             {
-                output.AppendLine(line);
+                lock (output)
+                {
+                    output.Append(buffer, 0, count);
+                    if (output.Length > maxTail)
+                    {
+                        output.Remove(0, output.Length - maxTail);
+                    }
+                }
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (IOException) { }
     }
 }

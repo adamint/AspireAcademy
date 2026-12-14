@@ -6,6 +6,7 @@ using Aspire.Hosting.Testing;
 using AspireAcademy.Grader.Runner;
 using tool::AspireAcademy.Tool.Grading;
 using Microsoft.Extensions.DependencyInjection;
+using Google.Protobuf;
 
 namespace AspireAcademy.Tool.Tests;
 
@@ -56,6 +57,25 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task GradingDistinguishesProbePathsParameterRequirednessAndAnnotations()
+    {
+        var results = await Evaluate(b =>
+        {
+            b.AddContainer("web", "nginx").WithHttpEndpoint(targetPort: 80).WithHttpHealthCheck("/health");
+            b.AddParameter("optional").AsOptional();
+        },
+            new CheckSpec { Type = "healthCheck", Resource = "web", Path = "/health" },
+            new CheckSpec { Type = "healthCheck", Resource = "web", Path = "/Health" },
+            new CheckSpec { Type = "parameter", Resource = "optional", Required = false },
+            new CheckSpec { Type = "parameter", Resource = "optional", Required = true },
+            new CheckSpec { Type = "annotation", Resource = "web", Annotation = "HealthCheckAnnotation" },
+            new CheckSpec { Type = "annotation", Resource = "web", Annotation = "HealthCheckAnnotation", Present = false },
+            new CheckSpec { Type = "annotation", Resource = "web", Annotation = "ResourceCommandAnnotation", Present = false });
+
+        Assert.Equal([true, false, true, false, true, false, true], results.Select(r => r.Passed));
+    }
+
+    [Fact]
     public async Task PresentFalseRulesThingsOut()
     {
         var results = await Evaluate(Shop,
@@ -75,10 +95,12 @@ public class AssertionsTests
     {
         HttpMethod? method = null;
         string? body = null;
+        string? key = null;
         using var client = new HttpClient(new Stub(async request =>
         {
             method = request.Method;
             body = request.Content is null ? null : await request.Content.ReadAsStringAsync();
+            key = request.Headers.TryGetValues("Idempotency-Key", out var keys) ? keys.Single() : null;
             var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 Content = new StringContent("[{\"id\":1,\"name\":\"Mug\",\"price\":12.5}]", System.Text.Encoding.UTF8, "application/json"),
@@ -91,18 +113,20 @@ public class AssertionsTests
         {
             Resource = "api", Method = "post", Path = "/products", Body = "{\"name\":\"Mug\"}",
             Json = new() { ["/0/name"] = "Mug", ["/0/price"] = "12.5" }, Headers = new() { ["Age"] = "" }, NotContains = "secret",
+            RequestHeaders = new() { ["Idempotency-Key"] = "order-1" },
         }, default);
         Assert.Null(ok);
         Assert.Equal(HttpMethod.Post, method);
         Assert.Equal("{\"name\":\"Mug\"}", body);
+        Assert.Equal("order-1", key);
 
-        Assert.Equal("POST /products on 'api': /0/price is 12.5, expected 10.",
+        Assert.Equal("POST /products on 'api': the value at /0/price didn't match.",
             await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Method = "POST", Path = "/products", Json = new() { ["/0/price"] = "10" } }, default));
         Assert.Contains("nothing at /5/name",
             await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/products", Json = new() { ["/5/name"] = "Mug" } }, default));
         Assert.Contains("no 'X-Cache' response header",
             await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/products", Headers = new() { ["X-Cache"] = "" } }, default));
-        Assert.Contains("contains 'mug', and it shouldn't",
+        Assert.Contains("contained text it shouldn't",
             await CheckRunner.RequestAsync(client, new CheckSpec { Resource = "api", Path = "/products", NotContains = "mug" }, default));
     }
 
@@ -190,6 +214,92 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task GradingMessagesDontPrintEnvOrResponseValues()
+    {
+        const string secret = "sentinel-secret-246193";
+        var env = await Evaluate(b => b.AddContainer("web", "nginx").WithEnvironment("SECRET", secret),
+            new CheckSpec { Type = "env", Resource = "web", Variable = "SECRET", Value = "no" });
+        Assert.DoesNotContain(secret, env.Single().Message);
+        using var client = new HttpClient(new Stub(_ =>
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent($"{{\"secret\":\"{secret}\"}}") };
+            response.Headers.Add("X-Example", secret);
+            return Task.FromResult(response);
+        })) { BaseAddress = new Uri("http://api") };
+        foreach (var check in new CheckSpec[]
+        {
+            new() { Status = 404 },
+            new() { Json = new() { ["/secret"] = "no" } },
+            new() { Headers = new() { ["X-Example"] = "no" } },
+            new() { NotContains = secret },
+        })
+        {
+            var failure = await CheckRunner.RequestAsync(client, check, default);
+            Assert.NotNull(failure);
+            Assert.DoesNotContain(secret, failure);
+        }
+    }
+
+    [Fact]
+    public async Task HttpPollingDoesNotAcceptALateSuccess()
+    {
+        var attempts = 0;
+        using var client = new HttpClient(new Stub(async _ =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                return new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+            }
+            await Task.Delay(750);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        })) { BaseAddress = new Uri("http://api") };
+        var failure = await CheckRunner.PollHttpAsync(client, new() { Resource = "api", Within = 1 }, default);
+        Assert.NotNull(failure);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task NegativeCheckCannotPassWhenItsEvaluatorThrows()
+    {
+        var results = await Evaluate(b => b.AddContainer("web", "nginx")
+                .WithEnvironment((EnvironmentCallbackContext _) => throw new InvalidOperationException("sentinel")),
+            new CheckSpec { Type = "env", Resource = "web", Variable = "SECRET", Present = false });
+        Assert.False(results.Single().Passed);
+        Assert.DoesNotContain("sentinel", results.Single().Message);
+    }
+
+    [Fact]
+    public async Task RuntimeChecksSkipAfterModelFailure()
+    {
+        var results = await Evaluate(_ => { },
+            new CheckSpec { Type = "resource", Resource = "missing" },
+            new CheckSpec { Type = "http", Resource = "web" });
+        Assert.False(results[1].Passed);
+        Assert.True(results[1].Skipped);
+        Assert.Equal("Skipped: fix the model checks first", results[1].Message);
+    }
+
+    [Fact]
+    public async Task QuickChecksEvaluateTheModelWithoutStartingTheApp()
+    {
+        var builder = DistributedApplicationTestingBuilder.Create([], (options, _) =>
+        {
+            options.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name;
+            options.DisableDashboard = true;
+        });
+        builder.AddContainer("web", "nginx");
+        var report = new RunnerReport();
+        await CheckRunner.EvaluateAsync(builder, new()
+        {
+            Quick = true,
+            Checks = [new() { Type = "resource", Resource = "web" }, new() { Type = "http", Resource = "web" }],
+        }, report);
+        Assert.True(report.Results[0].Passed);
+        Assert.True(report.Results[1].Skipped);
+        Assert.Equal(TimeSpan.Zero, report.Start);
+    }
+
+    [Fact]
     public async Task WaitingForCompletionIsNotWaitingForReady()
     {
         var results = await Evaluate(b =>
@@ -214,12 +324,22 @@ public class AssertionsTests
         await using var app = await builder.BuildAsync();
         var model = app.Services.GetRequiredService<DistributedApplicationModel>();
 
-        CheckRunner.IsolateFromLearnerData(model);
-
         var cache = model.Resources.Single(r => r.Name == "cache");
-        Assert.Equal(ContainerLifetime.Session, Assert.Single(cache.Annotations.OfType<ContainerLifetimeAnnotation>()).Lifetime);
-        var mount = Assert.Single(cache.Annotations.OfType<ContainerMountAnnotation>());
-        Assert.Equal(ContainerMountType.BindMount, mount.Type);
+        var source = cache.Annotations.OfType<ContainerMountAnnotation>().Single(m => m.Type == ContainerMountType.BindMount).Source;
+        var scratch = Path.GetFullPath($".aa-mount-test-{Guid.NewGuid():N}");
+        try
+        {
+            CheckRunner.IsolateFromLearnerData(model, scratch);
+            Assert.Equal(ContainerLifetime.Session, Assert.Single(cache.Annotations.OfType<ContainerLifetimeAnnotation>()).Lifetime);
+            var mount = Assert.Single(cache.Annotations.OfType<ContainerMountAnnotation>());
+            Assert.Equal(ContainerMountType.BindMount, mount.Type);
+            Assert.NotEqual(source, mount.Source);
+            Assert.StartsWith(scratch, mount.Source);
+        }
+        finally
+        {
+            Directory.Delete(scratch, true);
+        }
     }
 
     [Fact]
@@ -260,6 +380,22 @@ public class AssertionsTests
     }
 
     [Fact]
+    public async Task InvokeRunsTheCallbackAndReportsItsFailure()
+    {
+        var builder = DistributedApplicationTestingBuilder.Create([], (options, _) =>
+        {
+            options.AssemblyName = typeof(AssertionsTests).Assembly.GetName().Name;
+            options.DisableDashboard = true;
+        });
+        var service = builder.AddContainer("web", "nginx")
+            .WithCommand("flush", "Flush", _ => Task.FromResult(CommandResults.Failure("Store is read-only.")));
+        await using var app = await builder.BuildAsync();
+
+        Assert.Equal("Store is read-only.",
+            await CheckRunner.InvokeAsync(app, service.Resource, new() { Command = "flush" }, default));
+    }
+
+    [Fact]
     public async Task PublishModeSeesThePublishModel()
     {
         static void App(IDistributedApplicationTestingBuilder b)
@@ -274,12 +410,117 @@ public class AssertionsTests
         Assert.False((await Evaluate(CheckModes.Run, App, check)).Single().Passed);
     }
 
+    [Fact]
+    public async Task PublishWaitsForDeploymentPreparation()
+    {
+        var prepared = false;
+        var published = false;
+        var results = await Evaluate(CheckModes.Publish, builder =>
+        {
+            builder.Pipeline.AddStep("prepare-targets", async _ =>
+            {
+                await Task.Delay(50);
+                prepared = true;
+            }, requiredBy: "before-start");
+            builder.Pipeline.AddStep("publish-services", _ =>
+            {
+                Assert.True(prepared);
+                published = true;
+                return Task.CompletedTask;
+            }, requiredBy: "publish");
+        }, new CheckSpec { Id = "missing", Type = "artifact", Path = "unexpected.yaml", Present = false });
+
+        Assert.True(published, string.Join("; ", results.Select(r => r.Message)));
+        Assert.True(Assert.Single(results).Passed);
+    }
+
     [Theory]
     [InlineData("Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3, Duration: 2 s - Bazaar.Tests.dll (net10.0)", 0, 3)]
     [InlineData("Failed!  - Failed:     1, Passed:     2, Skipped:     0, Total:     3", 1, 2)]
     [InlineData("Build FAILED.", 0, 0)]
     public void ParsesTestSummaries(string output, int failed, int passed) =>
         Assert.Equal((failed, passed), TestCheck.ParseSummary(output));
+
+    [Fact]
+    public async Task TracesRequireTheSameTraceAcrossResources()
+    {
+        await using var capture = new TraceCapture();
+        capture.AddExport(Export("web", "incoming /orders", 1));
+        capture.AddExport(Export("worker", "consume order", 2));
+        var check = new CheckSpec
+        {
+            Resource = "web", Span = "/orders", Resources = ["web", "worker"], Within = 0,
+            Attributes = new() { ["http.request.method"] = "POST", ["tenant"] = "" },
+        };
+        var mismatch = await capture.CheckAsync(check, default);
+        Assert.Contains("worker: consume order", mismatch);
+        Assert.DoesNotContain("sentinel", mismatch);
+        capture.AddExport(Export("worker", "consume order", 1));
+        Assert.Null(await capture.CheckAsync(check, default));
+        check.Attributes["tenant"] = "other";
+        Assert.Contains("unmatched attributes: tenant", await capture.CheckAsync(check, default));
+
+        static byte[] Export(string resource, string span, byte traceId) => Pack((1, Pack(
+            (1, Pack((1, Attribute("service.name", resource)), (1, Attribute("tenant", "sentinel")))),
+            (2, Pack((2, Pack((1, Enumerable.Repeat(traceId, 16).ToArray()), (5, Text(span)), (9, Attribute("http.request.method", "POST")))))))));
+        static byte[] Attribute(string key, string value) => Pack((1, Text(key)), (2, Pack((1, Text(value)))));
+        static byte[] Text(string value) => System.Text.Encoding.UTF8.GetBytes(value);
+        static byte[] Pack(params (int Number, byte[] Content)[] fields)
+        {
+            using var stream = new MemoryStream();
+            using var output = new CodedOutputStream(stream, leaveOpen: true);
+            foreach (var (number, content) in fields)
+            {
+                output.WriteTag(number, WireFormat.WireType.LengthDelimited);
+                output.WriteBytes(ByteString.CopyFrom(content));
+            }
+            output.Flush();
+            return stream.ToArray();
+        }
+    }
+
+    [Fact]
+    public void ArtifactChecksCompareYamlAndCanRequireAnAbsentPointer()
+    {
+        var root = Path.GetFullPath($".aa-artifact-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "docker-compose.yaml"), "services:\n  web:\n    ports: [80, 443]\n    first: '80'\n");
+            var check = new CheckSpec { Path = "docker-compose.yaml", Yaml = new() { ["/services/web/ports"] = "[80,443]" } };
+            Assert.Null(ArtifactChecks.CheckFile(check, root));
+            check.Present = false;
+            Assert.NotNull(ArtifactChecks.CheckFile(check, root));
+            check.Yaml = new() { ["/services/api"] = "" };
+            Assert.Null(ArtifactChecks.CheckFile(check, root));
+            check.Path = "../outside.yaml";
+            Assert.NotNull(ArtifactChecks.CheckFile(check, root));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("""[{"Publishers":[{"PublishedPort":52011},{"PublishedPort":52011}]}]""", 52011)]
+    [InlineData("""{"Publishers":[{"PublishedPort":52011}]}""", 52011)]
+    [InlineData("""{"Publishers":[{"PublishedPort":52011},{"PublishedPort":52012}]}""", null)]
+    [InlineData("""{"Publishers":[{"PublishedPort":0}]}""", null)]
+    public void DeployPortDiscoveryRequiresAnUnambiguousHostPort(string composeJson, int? port) =>
+        Assert.Equal(port, ArtifactChecks.SinglePublishedPort(composeJson));
+
+    [Fact]
+    public void DeployPortDiscoveryMatchesTheRequestedContainerPort()
+    {
+        const string publishers = """{"Publishers":[{"PublishedPort":52011,"TargetPort":8080},{"PublishedPort":52012,"TargetPort":8081}]}""";
+        Assert.Equal(52012, ArtifactChecks.SinglePublishedPort(publishers, 8081));
+        Assert.Null(ArtifactChecks.SinglePublishedPort(publishers, 8082));
+    }
+
+    [Theory]
+    [InlineData("Assert.Equal() Failure", "at Bazaar.Tests.Contract.GetProduct()", true)]
+    [InlineData("fixture type BazaarFixture threw", "at Bazaar.Tests.Contract.GetProduct()", false)]
+    [InlineData("startup failed", "at BazaarFixture.InitializeAsync()", false)]
+    public void MutantsMustFailInTheTestBody(string error, string stack, bool expected) =>
+        Assert.Equal(expected, TestCheck.IsTestBodyFailure(new("GetProduct", "Failed", error, stack, "Bazaar.Tests.Contract.GetProduct")));
 
     [Fact]
     public async Task UnknownTypeFails()

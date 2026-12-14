@@ -1,4 +1,5 @@
 using AspireAcademy.Tool.Curriculum;
+using System.Text.Json.Serialization;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -11,8 +12,12 @@ public sealed class AchievementDefinition
     public string Description { get; set; } = "";
     public string Icon { get; set; } = "";
     public string Type { get; set; } = "";
-    public int Count { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Count { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Track { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Challenge { get; set; }
 }
 
 // The curriculum as the API sees it: what can be completed and what it's worth.
@@ -23,7 +28,6 @@ public sealed class ContentIndex
 
     public Dictionary<string, (Track Track, Lesson Lesson)> Lessons { get; } = [];
     public Dictionary<string, Challenge> Challenges { get; } = [];
-    public Dictionary<string, Quiz> Quizzes { get; } = [];
 
     public static ContentIndex Load(string? root = null)
     {
@@ -45,10 +49,6 @@ public sealed class ContentIndex
             foreach (var challenge in track.Challenges)
             {
                 index.Challenges[challenge.Id] = challenge;
-            }
-            if (track.Quiz is { } quiz)
-            {
-                index.Quizzes[quiz.Id] = quiz;
             }
         }
         return index;

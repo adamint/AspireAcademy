@@ -16,22 +16,32 @@ public static partial class Verifier
             ? Report.Passed
             : !Report.Passed && Report.Results.Any(r => r.Id == "builds" && r.Passed)
                 && (MustFail is { Count: > 0 }
-                    ? Report.Results.Where(r => !r.Passed).Select(r => r.Id).ToHashSet().SetEquals(MustFail)
-                    : Report.Results.Any(r => r.Id is not ("apphost" or "builds" or "loads") && !r.Passed));
+                    ? Report.Results.Where(r => !r.Passed && !r.Skipped).Select(r => r.Id).ToHashSet().SetEquals(MustFail)
+                    : Report.Results.Any(r => r.Id is not ("apphost" or "builds" or "loads" or "preflight" or "cleanup") && !r.Passed && !r.Skipped));
     }
 
     public static async Task<List<Outcome>> VerifyAsync(Challenge challenge, Action<string>? log = null, CancellationToken ct = default)
     {
         var outcomes = new List<Outcome>();
-        var root = Path.Combine(Path.GetTempPath(), "aspire-academy", "verify", challenge.Id);
+        var root = Path.Combine(ChallengeGrader.WorkDirectory, "verify", Guid.NewGuid().ToString("N"));
 
-        await Run("solution", expectedPass: true, dest => Materializer.Solution(challenge, dest));
-        foreach (var wrong in challenge.WrongDirectories)
+        try
         {
-            await Run($"wrong/{Path.GetFileName(wrong)}", expectedPass: false, dest => Materializer.Wrong(challenge, wrong, dest),
-                challenge.WrongFails.GetValueOrDefault(Path.GetFileName(wrong)));
+            await Run("solution", expectedPass: true, dest => Materializer.Solution(challenge, dest));
+            foreach (var wrong in challenge.WrongDirectories)
+            {
+                await Run($"wrong/{Path.GetFileName(wrong)}", expectedPass: false, dest => Materializer.Wrong(challenge, wrong, dest),
+                    challenge.WrongFails.GetValueOrDefault(Path.GetFileName(wrong)));
+            }
+            return outcomes;
         }
-        return outcomes;
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
 
         async Task Run(string variant, bool expectedPass, Action<string> materialize, List<string>? mustFail = null)
         {
@@ -45,7 +55,21 @@ public static partial class Verifier
             {
                 RetargetAspire(dest, version);
             }
-            var report = await ChallengeGrader.GradeAsync(challenge, dest, ct: ct);
+            GradeReport report;
+            List<AppHostProject> appHosts;
+            try { appHosts = AppHostLocator.Find(dest); }
+            catch (InvalidProjectFileException) { appHosts = []; }
+            try
+            {
+                report = await ChallengeGrader.GradeAsync(challenge, dest, progress: null, ct, quick: false, verify: true);
+            }
+            finally
+            {
+                foreach (var project in appHosts)
+                {
+                    ChallengeGrader.RemoveCheckProject(project);
+                }
+            }
             var outcome = new Outcome(challenge.Id, variant, expectedPass, report, mustFail);
             outcomes.Add(outcome);
             var failures = string.Join("; ", report.Results.Where(r => !r.Passed).Select(r => $"{r.Id}: {r.Message}"));

@@ -8,21 +8,18 @@ public interface IAcademyStore
 {
     Task<UserDoc?> GetUserAsync(string id, CancellationToken ct = default);
 
-    // Creates the user if it doesn't exist, then applies the change. Retries on concurrent writes.
-    Task<UserDoc> UpdateUserAsync(string id, Func<UserDoc?, UserDoc> change, CancellationToken ct = default);
+    // Returning null leaves an existing user unchanged. Retries on concurrent writes.
+    Task<UserDoc> UpdateUserAsync(string id, Func<UserDoc?, UserDoc?> change, CancellationToken ct = default, UserDoc? snapshot = null);
 
-    Task DeleteUserAsync(string id, CancellationToken ct = default);
-
-    Task<List<UserDoc>> TopUsersAsync(bool weekly, DateOnly weekStart, int take, CancellationToken ct = default);
-
-    Task<LeaderboardDoc?> GetLeaderboardAsync(string id, CancellationToken ct = default);
-
-    Task SaveLeaderboardAsync(LeaderboardDoc leaderboard, CancellationToken ct = default);
+    Task<bool> DeleteUserAsync(UserDoc snapshot, CancellationToken ct = default);
 }
 
 public sealed class CosmosAcademyStore(CosmosClient client, IConfiguration configuration) : IAcademyStore
 {
-    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip,
+    };
 
     readonly Container container = client.GetContainer(
         configuration["Cosmos:Database"] ?? "academy",
@@ -42,12 +39,16 @@ public sealed class CosmosAcademyStore(CosmosClient client, IConfiguration confi
         }
     }
 
-    public async Task<UserDoc> UpdateUserAsync(string id, Func<UserDoc?, UserDoc> change, CancellationToken ct = default)
+    public async Task<UserDoc> UpdateUserAsync(string id, Func<UserDoc?, UserDoc?> change, CancellationToken ct = default, UserDoc? snapshot = null)
     {
         for (var attempt = 0; ; attempt++)
         {
-            var existing = await GetUserAsync(id, ct);
+            var existing = attempt == 0 && snapshot is not null ? snapshot : await GetUserAsync(id, ct);
             var updated = change(existing);
+            if (updated is null)
+            {
+                return existing ?? throw new InvalidOperationException("No user to leave unchanged.");
+            }
             try
             {
                 var response = existing is null
@@ -64,47 +65,30 @@ public sealed class CosmosAcademyStore(CosmosClient client, IConfiguration confi
         }
     }
 
-    public async Task DeleteUserAsync(string id, CancellationToken ct = default)
+    public async Task<bool> DeleteUserAsync(UserDoc snapshot, CancellationToken ct = default)
     {
-        try
+        var existing = snapshot;
+        for (var attempt = 0; ; attempt++)
         {
-            await container.DeleteItemAsync<UserDoc>(id, new PartitionKey(UserDoc.Partition), cancellationToken: ct);
-        }
-        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
-        {
+            try
+            {
+                await container.DeleteItemAsync<UserDoc>(existing.Id, new PartitionKey(UserDoc.Partition),
+                    new ItemRequestOptions { IfMatchEtag = existing.ETag }, ct);
+                return true;
+            }
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                return false;
+            }
+            catch (CosmosException ex) when (attempt < 4 && ex.StatusCode == HttpStatusCode.PreconditionFailed)
+            {
+                var latest = await GetUserAsync(snapshot.Id, ct);
+                if (latest is null || latest.AccountGeneration != snapshot.AccountGeneration)
+                {
+                    return false;
+                }
+                existing = latest;
+            }
         }
     }
-
-    public async Task<List<UserDoc>> TopUsersAsync(bool weekly, DateOnly weekStart, int take, CancellationToken ct = default)
-    {
-        var query = weekly
-            ? new QueryDefinition("SELECT TOP @take * FROM c WHERE c.pk = @pk AND c.hideFromLeaderboard = false AND c.weekStart = @week AND c.weeklyXp > 0 ORDER BY c.weeklyXp DESC")
-                .WithParameter("@week", weekStart.ToString("yyyy-MM-dd"))
-            : new QueryDefinition("SELECT TOP @take * FROM c WHERE c.pk = @pk AND c.hideFromLeaderboard = false AND c.xp > 0 ORDER BY c.xp DESC");
-        query = query.WithParameter("@take", take).WithParameter("@pk", UserDoc.Partition);
-
-        var users = new List<UserDoc>();
-        using var iterator = container.GetItemQueryIterator<UserDoc>(query,
-            requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(UserDoc.Partition) });
-        while (iterator.HasMoreResults)
-        {
-            users.AddRange(await iterator.ReadNextAsync(ct));
-        }
-        return users;
-    }
-
-    public async Task<LeaderboardDoc?> GetLeaderboardAsync(string id, CancellationToken ct = default)
-    {
-        try
-        {
-            return (await container.ReadItemAsync<LeaderboardDoc>(id, new PartitionKey(LeaderboardDoc.Partition), cancellationToken: ct)).Resource;
-        }
-        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-    }
-
-    public Task SaveLeaderboardAsync(LeaderboardDoc leaderboard, CancellationToken ct = default) =>
-        container.UpsertItemAsync(leaderboard, new PartitionKey(LeaderboardDoc.Partition), cancellationToken: ct);
 }

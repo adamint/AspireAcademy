@@ -6,9 +6,9 @@ namespace AspireAcademy.Tool.Progress;
 public sealed class LocalProgress
 {
     public Dictionary<string, DateTimeOffset> Passed { get; set; } = [];
+    public Dictionary<string, PassEvidence> Passes { get; set; } = [];
     public Dictionary<string, int> HintsShown { get; set; } = [];
-    // Challenges the signed-in account already has on the server.
-    public HashSet<string> Synced { get; set; } = [];
+    public Dictionary<string, HashSet<string>> SyncedByAccount { get; set; } = [];
     // The workspace `start` last created or switched. The MCP server falls back to it when its client launched it elsewhere.
     public string? LastWorkspace { get; set; }
 
@@ -25,12 +25,43 @@ public sealed class LocalProgress
     {
         try
         {
-            return File.Exists(FilePath)
-                ? JsonSerializer.Deserialize<LocalProgress>(File.ReadAllText(FilePath), JsonOptions) ?? new()
-                : new();
+            return Read();
         }
         catch (JsonException)
         {
+            using var gate = AcquireLock(Path.Combine(HomeDirectory, "progress.lock"));
+            return ReadOrBackUp();
+        }
+    }
+
+    static LocalProgress Read()
+    {
+        try
+        {
+            var progress = JsonSerializer.Deserialize<LocalProgress>(ReadSnapshot(FilePath), JsonOptions);
+            return progress is { Passed: not null, Passes: not null, HintsShown: not null, SyncedByAccount: not null }
+                && progress.Passes.Values.All(p => p is { CheckIds: not null, CatalogRevision: not null, ToolVersion: not null })
+                && progress.SyncedByAccount.Values.All(p => p is not null)
+                ? progress
+                : throw new JsonException("Invalid local progress.");
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new();
+        }
+    }
+
+    static LocalProgress ReadOrBackUp()
+    {
+        try
+        {
+            return Read();
+        }
+        catch (JsonException)
+        {
+            var backup = Path.Combine(HomeDirectory, $"progress.corrupt-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.json");
+            File.Move(FilePath, backup);
+            Console.Error.WriteLine($"Couldn't read local progress. Moved it to {backup}.");
             return new();
         }
     }
@@ -41,7 +72,7 @@ public sealed class LocalProgress
     {
         Directory.CreateDirectory(HomeDirectory);
         using var gate = AcquireLock(Path.Combine(HomeDirectory, "progress.lock"));
-        var progress = Load();
+        var progress = ReadOrBackUp();
         var result = change(progress);
         progress.Save();
         return result;
@@ -68,6 +99,13 @@ public sealed class LocalProgress
     // A reader must never see a half-written file.
     void Save() => WriteAtomically(FilePath, JsonSerializer.Serialize(this, JsonOptions), ownerOnly: false);
 
+    internal static string ReadSnapshot(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
     internal static void WriteAtomically(string path, string contents, bool ownerOnly)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -91,16 +129,19 @@ public sealed class LocalProgress
         }
     }
 
-    // Returns true the first time a challenge passes.
-    public bool MarkPassed(string challengeId)
+    public void MarkPassed(string challengeId, IEnumerable<string> checkIds, string catalogRevision)
     {
-        if (Passed.ContainsKey(challengeId))
+        var ids = checkIds.Distinct(StringComparer.Ordinal).ToArray();
+        if (Passed.TryAdd(challengeId, DateTimeOffset.UtcNow)
+            || !Passes.TryGetValue(challengeId, out var previous)
+            || previous.CatalogRevision != catalogRevision
+            || !previous.CheckIds.SequenceEqual(ids))
         {
-            return false;
+            Passes[challengeId] = new(ids, catalogRevision, AcademyApi.ToolVersion);
         }
-        Passed[challengeId] = DateTimeOffset.UtcNow;
-        return true;
     }
+
+    public sealed record PassEvidence(string[] CheckIds, string CatalogRevision, string ToolVersion);
 
     public int RevealNextHint(string challengeId, int hintCount)
     {

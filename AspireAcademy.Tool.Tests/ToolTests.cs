@@ -87,6 +87,24 @@ public class CatalogTests
         Assert.Equal("title: Hi", frontmatter);
         Assert.Equal("\nBody", body);
     }
+
+    [Fact]
+    public void TaskShowsPrincipleTitlesWhenTheIndexIsPresent()
+    {
+        var root = Repo.TempDir();
+        File.WriteAllText(Path.Combine(root, "tracks.yaml"), "tracks: [{id: track, folder: track}]");
+        var challengeDir = Path.Combine(root, "tracks", "track", "challenges", "task");
+        Directory.CreateDirectory(challengeDir);
+        File.WriteAllText(Path.Combine(challengeDir, "challenge.yaml"), "id: task\nprinciples: [partial-failure]");
+
+        var withoutPrinciples = Catalog.Load(root);
+        Assert.DoesNotContain("Principles:", new Academy(withoutPrinciples, root).Task(Assert.Single(withoutPrinciples.Challenges)));
+
+        File.WriteAllText(Path.Combine(root, "principles.yaml"),
+            "principles: [{ id: partial-failure, title: Partial failure is normal }]");
+        var withPrinciples = Catalog.Load(root);
+        Assert.Contains("- Partial failure is normal", new Academy(withPrinciples, root).Task(Assert.Single(withPrinciples.Challenges)));
+    }
 }
 
 public class MaterializerTests
@@ -101,9 +119,10 @@ public class MaterializerTests
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dir, path))!);
             File.WriteAllText(Path.Combine(dir, path), text);
         }
-        Write("app/Shared.cs", "app");
+        Write("app/Shared.cs", "app\nfile\n");
         Write("app/Mine.cs", "app");
         Write("app/AcademyFixtures.cs", "fixtures 1");
+        Write("app/Bazaar.Supplier/Program.cs", "fixture project");
         Write("one/solution/Mine.cs", "reference");
         Write("two/starter/Shared.cs", "two");
         Write("two/starter/Mine.cs", "two");
@@ -115,8 +134,10 @@ public class MaterializerTests
 
         var workspace = Repo.TempDir();
         Materializer.Starter(one, workspace);
+        File.WriteAllText(Path.Combine(workspace, "Shared.cs"), "app\r\nfile\r\n");
         File.WriteAllText(Path.Combine(workspace, "Mine.cs"), "learner's own");
         File.WriteAllText(Path.Combine(workspace, "AcademyFixtures.cs"), "edited anyway");
+        File.WriteAllText(Path.Combine(workspace, "Bazaar.Supplier", "Program.cs"), "edited anyway");
         var (added, differing) = Materializer.AddProvidedFiles(two, workspace);
 
         Assert.Equal("two", File.ReadAllText(Path.Combine(workspace, "Shared.cs")));
@@ -124,6 +145,7 @@ public class MaterializerTests
         Assert.Equal("learner's own", File.ReadAllText(Path.Combine(workspace, "Mine.cs")));
         Assert.Equal(["Mine.cs"], differing);
         Assert.Equal("fixtures 2", File.ReadAllText(Path.Combine(workspace, "AcademyFixtures.cs")));
+        Assert.Equal("fixture project", File.ReadAllText(Path.Combine(workspace, "Bazaar.Supplier", "Program.cs")));
         // Newer than any build output, so an incremental build doesn't skip it.
         Assert.True(File.GetLastWriteTimeUtc(Path.Combine(workspace, "AcademyFixtures.cs")) > DateTime.UtcNow.AddMinutes(-1));
     }
@@ -163,9 +185,14 @@ public class MaterializerTests
         Assert.Equal("// mine", File.ReadAllText(program));
         Assert.Equal("basics-service-defaults", inside.CurrentChallenge!.Id);
 
-        Assert.True(inside.Start("basics-service-defaults", null, reset: true).Ok);
+        var (reset, message) = inside.Start("basics-service-defaults", null, reset: true);
+        Assert.True(reset, message);
+        var backup = Assert.Single(Directory.GetDirectories(Path.Combine(root, ".aspire-academy"), "backup-*"));
+        Assert.Contains(backup, message);
+        Assert.Equal("// mine", File.ReadAllText(Path.Combine(backup, "Bazaar.Api", "Program.cs")));
         Assert.NotEqual("// mine", File.ReadAllText(program));
         Assert.True(File.Exists(Path.Combine(root, "Bazaar.AppHost", "AppHost.cs")));
+        Assert.Single(AppHostLocator.Find(root));
     }
 
     [Fact]
@@ -233,6 +260,20 @@ public class MaterializerTests
         var (ok, message) = new Academy(Catalog.Load(Repo.Curriculum), cwd).Start("basics-add-apphost", null, reset: false);
         Assert.False(ok);
         Assert.Contains("isn't an Aspire Academy workspace", message);
+    }
+
+    [Fact]
+    public void StatusAndStartSelectTheFirstUnfinishedChallengeInTheCurrentTrack()
+    {
+        var catalog = Catalog.Load(Repo.Curriculum);
+        var root = Repo.TempDir();
+        new LearnerWorkspace { Root = root, ChallengeId = "config-secrets" }.Save();
+        var academy = new Academy(catalog, root);
+
+        Assert.EndsWith("Run: aspire-academy start config-endpoints", academy.Status());
+        var (ok, message) = academy.Start(null, null, reset: false);
+        Assert.True(ok, message);
+        Assert.Equal("config-endpoints", academy.CurrentChallenge!.Id);
     }
 }
 

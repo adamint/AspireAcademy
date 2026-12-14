@@ -1,14 +1,15 @@
-using AspireAcademy.Api.Auth;
 using AspireAcademy.Api.Content;
 using AspireAcademy.Api.Data;
 using AspireAcademy.Api.Gamification;
 using AspireAcademy.Grader.Runner;
-using System.Security.Claims;
 
 namespace AspireAcademy.Api.Endpoints;
 
 public static class ProgressEndpoints
 {
+    const int MaxIdLength = 128;
+    const int MaxToolVersionLength = 128;
+
     // The grader adds these before the challenge's own checks.
     static readonly string[] GraderChecks = ["apphost", "builds"];
 
@@ -23,118 +24,54 @@ public static class ProgressEndpoints
             t.Title,
             t.Summary,
             Lessons = t.Lessons.Select(l => new { Key = ContentIndex.LessonKey(t, l), l.Id, l.Title, l.Order, l.Xp, l.Challenge }),
-            Challenges = t.Challenges.Select(c => new { c.Id, c.Title, c.Order, c.Xp, c.Summary }),
-            Quiz = t.Quiz is { } q ? new { q.Id, q.Title, q.Xp, Questions = q.Questions.Count } : null,
+            Challenges = t.Challenges.Select(c => new { c.Id, c.Title, c.Order, c.Xp, c.Summary, c.Principles }),
         }));
 
         api.MapGet("/achievements", (ContentIndex content) => content.Achievements);
 
-        api.MapGet("/leaderboard/{period}", async (string period, LeaderboardService leaderboards, CancellationToken ct) =>
-            period is LeaderboardService.Weekly or LeaderboardService.AllTime
-                ? Results.Ok(await leaderboards.GetAsync(period, ct))
-                : Results.NotFound());
-
-        // Anyone can check their answers. Signed-in learners also get XP the first time they pass.
-        api.MapPost("/quizzes/{quizId}/check", async (string quizId, QuizSubmission body, ClaimsPrincipal principal, IAcademyStore store, ContentIndex content, TimeProvider time, CancellationToken ct) =>
-        {
-            if (!content.Quizzes.TryGetValue(quizId, out var quiz))
-            {
-                return Results.NotFound();
-            }
-            if (body.Answers is not { } answers || answers.Count != quiz.Questions.Count)
-            {
-                return Results.BadRequest(new { error = $"Send one answer for each of the {quiz.Questions.Count} questions." });
-            }
-            var results = quiz.Questions.Select((q, i) => new QuizAnswer(answers[i] == q.Answer, q.Answer, q.Explanation)).ToList();
-            var correct = results.Count(r => r.Correct);
-            var passed = quiz.IsPassing(correct);
-            var unrewarded = Results.Ok(new { Correct = correct, Total = results.Count, Passed = passed, Results = results, Award = (object?)null });
-            if (!passed || principal.Identity?.IsAuthenticated != true)
-            {
-                return unrewarded;
-            }
-            Award award = null!;
-            UserDoc user;
-            try
-            {
-                user = await store.UpdateUserAsync(principal.UserId(), u =>
-                {
-                    var existing = u ?? throw new UserGoneException();
-                    award = Progression.CompleteQuiz(existing, content, quizId, time.GetUtcNow());
-                    return existing;
-                }, ct);
-            }
-            catch (UserGoneException)
-            {
-                return unrewarded;
-            }
-            return Results.Ok(new
-            {
-                Correct = correct,
-                Total = results.Count,
-                Passed = passed,
-                Results = results,
-                Award = new { award.Xp, award.NewAchievements, award.AlreadyDone, Profile = Profile(user, time) },
-            });
-        });
-
         var me = api.MapGroup("/me").RequireAuthorization();
 
-        me.MapGet("/", async (ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, CancellationToken ct) =>
-            await store.GetUserAsync(principal.UserId(), ct) is { } user ? Results.Ok(Profile(user, time)) : Results.NotFound());
+        me.MapGet("/", (HttpContext context, ContentIndex content) => Results.Ok(Profile(User(context), content)));
 
-        me.MapPut("/settings", async (Settings body, ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, LeaderboardService leaderboards, CancellationToken ct) =>
+        me.MapDelete("/", async (HttpContext context, IAcademyStore store, CancellationToken ct) =>
+            await store.DeleteUserAsync(User(context), ct) ? Results.NoContent() : Results.Unauthorized());
+
+        me.MapPost("/lessons/{trackId}/{lessonId}/complete", async (string trackId, string lessonId, HttpContext context, IAcademyStore store, ContentIndex content, TimeProvider time, CancellationToken ct) =>
         {
-            UserDoc user;
-            try
+            if (trackId.Length > MaxIdLength || lessonId.Length > MaxIdLength)
             {
-                user = await store.UpdateUserAsync(principal.UserId(), u =>
-                {
-                    var existing = u ?? throw new UserGoneException();
-                    existing.HideFromLeaderboard = body.HideFromLeaderboard;
-                    return existing;
-                }, ct);
+                return Results.BadRequest(new { error = "Track and lesson ids must be at most 128 characters." });
             }
-            catch (UserGoneException)
-            {
-                return Results.NotFound();
-            }
-            // Hiding takes effect on the public boards right away, not at the next refresh.
-            await leaderboards.RefreshAllAsync(ct);
-            return Results.Ok(Profile(user, time));
-        });
-
-        me.MapDelete("/", async (ClaimsPrincipal principal, IAcademyStore store, LeaderboardService leaderboards, CancellationToken ct) =>
-        {
-            await store.DeleteUserAsync(principal.UserId(), ct);
-            await leaderboards.RefreshAllAsync(ct);
-            return Results.NoContent();
-        });
-
-        me.MapPost("/lessons/{trackId}/{lessonId}/complete", async (string trackId, string lessonId, ClaimsPrincipal principal, IAcademyStore store, ContentIndex content, TimeProvider time, CancellationToken ct) =>
-        {
             var key = $"{trackId}/{lessonId}";
             if (!content.Lessons.ContainsKey(key))
             {
                 return Results.NotFound();
             }
-            return await ApplyAsync(principal, store, time, (user, now) => Progression.CompleteLesson(user, content, key, now), ct);
+            return await ApplyAsync(User(context), store, content, time, (user, now) => Progression.CompleteLesson(user, content, key, now), ct);
         });
 
-        // Grader results from `aspire-academy check`. Trust is best-effort: the stakes are XP, and the server
-        // still decides what passing means and how much it's worth.
-        me.MapPost("/challenges/{challengeId}/results", async (string challengeId, ChallengeSubmission body, ClaimsPrincipal principal, IAcademyStore store, ContentIndex content, TimeProvider time, CancellationToken ct) =>
+        // The server decides what passing means and how much it's worth.
+        me.MapPost("/challenges/{challengeId}/results", async (string challengeId, ChallengeSubmission body, HttpContext context, IAcademyStore store, ContentIndex content, TimeProvider time, CancellationToken ct) =>
         {
+            if (challengeId.Length > MaxIdLength)
+            {
+                return Results.BadRequest(new { error = "Challenge ids must be at most 128 characters." });
+            }
             if (!content.Challenges.TryGetValue(challengeId, out var challenge))
             {
                 return Results.NotFound();
             }
-            if (body.Results is not { Count: > 0 and <= 100 })
+            if (body.Results is not { Count: > 0 and <= 100 } ||
+                body.Results.Any(r => r?.Id is not { Length: > 0 and <= MaxIdLength }))
             {
-                return Results.BadRequest(new { error = "Send the results from aspire-academy check." });
+                return Results.BadRequest(new { error = "Send 1 to 100 check results with ids of at most 128 characters." });
+            }
+            if (body.ToolVersion is { Length: > MaxToolVersionLength })
+            {
+                return Results.BadRequest(new { error = "Tool version must be at most 128 characters." });
             }
             var passed = Passed(challenge.Checks, body.Results);
-            return await ApplyAsync(principal, store, time, (user, now) => Progression.RecordChallengeResult(user, content, challengeId, passed, body.ToolVersion, now), ct);
+            return await ApplyAsync(User(context), store, content, time, (user, now) => Progression.RecordChallengeResult(user, content, challengeId, passed, body.ToolVersion, now), ct);
         });
     }
 
@@ -144,56 +81,46 @@ public static class ProgressEndpoints
         return results.All(r => r.Passed) && GraderChecks.Concat(checks.Select(c => c.Id)).All(passedIds.Contains);
     }
 
-    static async Task<IResult> ApplyAsync(ClaimsPrincipal principal, IAcademyStore store, TimeProvider time, Func<UserDoc, DateTimeOffset, Award> apply, CancellationToken ct)
+    static async Task<IResult> ApplyAsync(UserDoc snapshot, IAcademyStore store, ContentIndex content, TimeProvider time, Func<UserDoc, DateTimeOffset, Award> apply, CancellationToken ct)
     {
         Award award = null!;
         UserDoc user;
         try
         {
-            user = await store.UpdateUserAsync(principal.UserId(), u =>
+            user = await store.UpdateUserAsync(snapshot.Id, existing =>
             {
-                // A signed-in user whose account was deleted. Don't recreate it.
-                var existing = u ?? throw new UserGoneException();
+                // A concurrent delete can change the account generation between authentication and a retry.
+                if (existing is null || existing.AccountGeneration != snapshot.AccountGeneration)
+                {
+                    throw new AccountChangedException();
+                }
                 award = apply(existing, time.GetUtcNow());
-                return existing;
-            }, ct);
+                return award.AlreadyDone ? null : existing;
+            }, ct, snapshot);
         }
-        catch (UserGoneException)
+        catch (AccountChangedException)
         {
-            return Results.NotFound();
+            return Results.Unauthorized();
         }
-        return Results.Ok(new { award.Xp, award.NewAchievements, award.AlreadyDone, Profile = Profile(user, time) });
+        return Results.Ok(new { award.Xp, award.NewAchievements, award.AlreadyDone, Profile = Profile(user, content) });
     }
 
-    static object Profile(UserDoc user, TimeProvider time)
+    static UserDoc User(HttpContext context) => context.Features.Get<UserDoc>()!;
+
+    static object Profile(UserDoc user, ContentIndex content) => new
     {
-        var level = Progression.LevelFor(user.Xp);
-        var week = Progression.WeekStart(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime));
-        return new
-        {
-            user.Login,
-            user.Name,
-            user.AvatarUrl,
-            user.Xp,
-            WeeklyXp = user.WeekStart == week ? user.WeeklyXp : 0,
-            Level = level,
-            LevelXp = Progression.CumulativeXpForLevel(level),
-            NextLevelXp = level < Progression.MaxLevel ? Progression.CumulativeXpForLevel(level + 1) : (int?)null,
-            Streak = Progression.CurrentStreak(user, time.GetUtcNow()),
-            user.LongestStreak,
-            user.HideFromLeaderboard,
-            Lessons = user.Lessons.Keys.Order(),
-            Challenges = user.Challenges.Where(c => c.Value.PassedAt is not null).Select(c => c.Key).Order(),
-            Quizzes = user.Quizzes.Keys.Order(),
-            user.Achievements,
-        };
-    }
+        user.Login,
+        user.Name,
+        user.AvatarUrl,
+        user.Xp,
+        Lessons = user.Lessons.Keys.Order(),
+        Challenges = user.Challenges.Where(c => c.Value.PassedAt is not null).Select(c => c.Key).Order(),
+        Achievements = content.Achievements.Where(a => user.Achievements.ContainsKey(a.Id))
+            .ToDictionary(a => a.Id, a => user.Achievements[a.Id]),
+    };
 
-    sealed class UserGoneException : Exception;
+    sealed class AccountChangedException : Exception;
 
-    public sealed record Settings(bool HideFromLeaderboard);
     public sealed record SubmittedCheck(string Id, bool Passed);
     public sealed record ChallengeSubmission(List<SubmittedCheck> Results, string? ToolVersion);
-    public sealed record QuizSubmission(List<int>? Answers);
-    public sealed record QuizAnswer(bool Correct, int Answer, string Explanation);
 }
