@@ -1,32 +1,38 @@
 id: testing-api-contract
-title: Test the product API contract
+title: Test Bazaar under partial failure
 order: 2
-xp: 125
-summary: Verify the product list and the response to a missing product ID against the running API.
+xp: 250
+summary: Verify the product API, then stop the order worker and prove an order survives the outage.
 lesson: 02-api-contract
 mode: run
+principles: [deterministic-tests, partial-failure]
 task: |
-  Add two facts to the `BazaarTests` partial class in `Bazaar.Tests/BazaarTests.Api.cs`. Keep the storefront fact and reuse its fixture. Request the `api` resource directly.
+  Extend the existing suite without editing the app. Use one isolated AppHost, with the order worker running and the AppHost's `store-name` set to `Harbor Market` at startup.
 
-  1. GET `/products`. Parse the response as JSON and verify product `1` is named `Walnut desk organizer` and costs `34.00`.
-  2. GET `/products/999999`. Verify the response is exactly `404 Not Found`.
+  - In `BazaarTests.Api.cs`, prove GET `/products` returns product `1` as `Walnut desk organizer` at `34.00`, and that GET `/products/999999` returns exactly 404.
+  - In `BazaarTests.WorkerOutage.cs`, stop `worker` and confirm `web` still renders `<h1>Harbor Market</h1>`. While the worker is down, POST `{"productId":1,"quantity":1}` to `/orders` and verify 202 and `pending` for the returned order ID at `/development/orders/{orderId}`. Restart the worker and prove the same order becomes `processed` within 20 seconds. Restore the worker even if an assertion fails.
 
-  Leave the API unchanged. Run `aspire-academy check`.
+  Keep the original storefront fact. Run `aspire-academy check`.
 hints:
-  - "Could a client tell the difference between a missing product and a service outage from your assertion?"
-  - "Use `GetFromJsonAsync<Product[]>` with a test-side record and a `decimal` price."
-  - "Use `GetAsync` for the absent numeric ID and compare `StatusCode` with `HttpStatusCode.NotFound`."
+  - "What does 202 prove if the worker has stopped? What would prove the order survived?"
+  - "Change startup in `BazaarFixture.cs`; exercise the outage through the `api` and `web` clients, and put the restart in `finally`."
+  - "Pass AppHost arguments to `DistributedApplicationTestingBuilder`. The supplied `WorkerControl` runs the Aspire commands and waits for their resource states."
+  - "Use `--Parameters:store-name=Harbor Market` as one argument. Poll `GET /development/orders/{orderId}` with a cancellation token; retry only `pending`."
 docs:
   - title: Access resources in tests
     url: https://aspire.dev/testing/accessing-resources/
+  - title: Pass arguments to the AppHost
+    url: https://aspire.dev/testing/manage-app-host/#pass-arguments-to-your-apphost
 checks:
   - id: product-api-tests
-    name: The tests catch price drift and an incorrect missing-product status
+    name: The suite catches product, storefront, and order regressions
     type: tests
     path: Bazaar.Tests
-    minTests: 3
-    mutants: [list-price-drifts, missing-product-is-unavailable]
-    hint: Check the decoded price on product 1 and the exact status returned for the absent numeric ID.
+    minTests: 4
+    mutants: [list-price-drifts, missing-product-is-unavailable, store-name-only-reaches-title, drops-order-without-consumer]
+    hint: Assert exact caller-visible results; in the outage test, follow the returned order ID through recovery.
 wrongFails:
   ignores-price: [product-api-tests]
   any-error: [product-api-tests]
+  title-only: [product-api-tests]
+  checks-acceptance-only: [product-api-tests]

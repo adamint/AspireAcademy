@@ -1,21 +1,33 @@
 ---
-title: Add a Mailpit resource
+title: Build a Mailpit integration
 order: 1
 challenge: extending-custom-resource
+xp: 150
 ---
 
-Give the API a local SMTP inbox for order previews. The supplied `POST /dev/preview-order-email` sends only when called in Development; placing an order doesn't send mail. [Mailpit](https://mailpit.axllent.org/) captures the message instead of delivering it.
+Give Bazaar a local inbox for order previews. Build the AppHost extension that runs [Mailpit](https://mailpit.axllent.org/) and the API extension that configures its SMTP client. The supplied preview route is Development-only. Placing an order doesn't send mail.
 
-```bash
-aspire-academy start extending-custom-resource
-```
+## Agree on a connection contract
 
-## Build the connection contract
+A [hosting integration](https://aspire.dev/integrations/custom-integrations/hosting-integrations/) models a dependency. A `ContainerResource` tells Aspire how to run it; an `IResourceWithConnectionString` tells Aspire what to give a consumer. Keep that contract on the resource type. Callers shouldn't have to know which endpoint or URI scheme the client uses.
 
-Derive `MailPitResource` from `ContainerResource` so Aspire treats it as a container. Implement `IResourceWithConnectionString` so consumers can ask it for a connection string. `AddMailPit` registers the type, pins the image, and declares two endpoints. The browser uses `http`; the API needs `smtp`.
+A `ReferenceExpression` describes a value before Aspire can resolve it. For example, a cache integration can compose its address from an endpoint's host and port properties without reading the assigned port at model build time. Aspire resolves those properties for the consumer when it evaluates the reference. The container's target port is not a substitute for that address.
 
-`GetEndpoint("smtp")` gives you an `EndpointReference` before Aspire allocates a port. Build a `ReferenceExpression` from `endpoint.Property(EndpointProperty.Host)` and `endpoint.Property(EndpointProperty.Port)`. Don't read the port directly during model creation or use the container's target port as the host port.
+The [connection string lesson](/tracks/config/04-connection-string/) covers how the value reaches configuration. Keep the local inbox and its reference out of the [publish model](/tracks/deploy/01-compose/).
 
-Reference `mail` from `api` so the preview handler receives `ConnectionStrings__mail`, like [the reporting database](/tracks/config/04-connection-string/) receives its connection string. Put the resource and its reference inside the same `IsRunMode` branch: the publish model needs neither.
+## Register what the API needs
 
-Run `aspire-academy check`. If the inbox responds but the preview fails, which endpoint did your expression describe?
+A [client integration](https://aspire.dev/integrations/custom-integrations/client-integrations/) turns configuration into a usable client and wires up its health check and telemetry. SMTP transport is supplied; your extension owns the registrations. Reuse the client for the preview route and its named health check. That check reads an SMTP greeting without sending a message. Keep it separate from the catalog's `/health`: preview mail is optional.
+
+The client uses its own `ActivitySource`. Subscribe to that source on the API's existing tracer provider. A send can work without that subscription, but the dashboard won't show the SMTP span.
+
+<div class="predict">
+
+**Predict:** The inbox opens and the API receives an SMTP URI pointing at the inbox's HTTP port. Would you expect the client probe to pass?
+
+<details><summary>Check your answer</summary>
+
+No. The HTTP listener won't send the SMTP greeting the client expects. The browser link proves that one listener works, not that the API can use the other one.
+
+</details>
+</div>

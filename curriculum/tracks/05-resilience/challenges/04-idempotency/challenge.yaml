@@ -1,0 +1,109 @@
+id: resilience-idempotency
+title: Make order retries safe across instances
+order: 4
+xp: 175
+summary: Replay an HTTP order safely even when the API that accepted it has been replaced.
+lesson: 04-idempotency
+principles: [idempotency]
+mode: run
+task: |
+  Make `POST /orders` idempotent when `Idempotency-Key` is present. The same key and payload returns the original order in another 202 response, with `Idempotency-Replayed: true`; a different payload under that key returns 409. Distinct keys must still create separate orders, even for identical payloads. Keep unkeyed orders, product validation and background processing working.
+
+  Persist the decision in Postgres. Two requests that race with a fresh key must agree on one order ID, and a replay after restarting only `api` must not create another row. `Bazaar.Api/OrderIdempotency.cs` is where the endpoint asks for an acceptance decision. The HTTP header and response plumbing are supplied.
+hints:
+  - "The decision that this key already exists and the creation of the order can't be two independent operations."
+  - "Look at the order's durable row, not a singleton or per-process cache. It already holds the two fields needed to compare payloads."
+  - "A nullable unique key lets old and unkeyed orders coexist. Start with a parameterized insert with `ON CONFLICT ... DO NOTHING RETURNING`."
+  - "If `RETURNING` yields no row, make a separate SELECT for the winning row, compare product and quantity, and return its existing ID with `Replayed = true`."
+checks:
+  - id: original-accepted
+    name: First use of a key accepts an order
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    requestHeaders: {Idempotency-Key: resilience-order-a}
+    body: '{"productId":2,"quantity":107}'
+    status: 202
+    headers: {Idempotency-Replayed: "false"}
+  - id: replay-before-restart
+    name: Same payload and key is a replay
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    requestHeaders: {Idempotency-Key: resilience-order-a}
+    body: '{"productId":2,"quantity":107}'
+    status: 202
+    headers: {Idempotency-Replayed: "true"}
+    json: {"/productId": "2", "/quantity": "107"}
+  - id: reject-key-conflict
+    name: The same key cannot name a different order
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    requestHeaders: {Idempotency-Key: resilience-order-a}
+    body: '{"productId":2,"quantity":108}'
+    status: 409
+  - id: allow-distinct-key
+    name: A different key with the same payload starts a new order
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    requestHeaders: {Idempotency-Key: resilience-order-b}
+    body: '{"productId":2,"quantity":107}'
+    status: 202
+    headers: {Idempotency-Replayed: "false"}
+  - id: restart-api
+    name: Replace the API process, leaving the order store running
+    type: invoke
+    resource: api
+    command: resource-restart
+    within: 25
+  - id: replay-after-restart
+    name: Replay survives a restart
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    requestHeaders: {Idempotency-Key: resilience-order-a}
+    body: '{"productId":2,"quantity":107}'
+    status: 202
+    headers: {Idempotency-Replayed: "true"}
+  - id: one-row-per-key
+    name: Two keys created exactly two durable orders
+    type: http
+    resource: api
+    path: /development/orders/count/2/107
+    json: {"/count": "2"}
+  - id: conflicting-request-has-no-effect
+    name: The conflicting payload created no durable order
+    type: http
+    resource: api
+    path: /development/orders/count/2/108
+    json: {"/count": "0"}
+  - id: concurrent-replays-agree
+    name: Four overlapping requests agree on the same order ID
+    type: http
+    resource: api
+    method: POST
+    path: /development/orders/race
+    json: {"/accepted": "4", "/distinctOrders": "1"}
+  - id: concurrent-replays-insert-once
+    name: Overlapping requests created only one row
+    type: http
+    resource: api
+    path: /development/orders/count/2/109
+    json: {"/count": "1"}
+  - id: concurrent-order-fulfilled
+    name: The worker still fulfills the order once
+    type: http
+    resource: api
+    path: /development/orders/recent/2/109
+    within: 8
+    json: {"/status": processed, "/fulfillmentCount": "1"}
+wrongFails:
+  in-memory-key: [replay-after-restart, one-row-per-key]
+  ignore-payload: [reject-key-conflict]

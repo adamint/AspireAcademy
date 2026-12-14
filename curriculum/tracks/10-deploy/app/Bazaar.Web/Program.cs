@@ -11,6 +11,7 @@ builder.Services.AddHttpClient("api", client =>
 var app = builder.Build();
 
 app.MapDefaultEndpoints();
+app.MapReleaseProbe();
 
 app.MapGet("/", async (IHttpClientFactory clients, IConfiguration config) =>
 {

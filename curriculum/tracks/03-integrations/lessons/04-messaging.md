@@ -1,19 +1,25 @@
 ---
 title: Accepted is not processed
 order: 4
+xp: 175
 challenge: integrations-messaging
 ---
 
-Connect the supplied publisher and worker to RabbitMQ. Once an order gets `202 Accepted`, check what the worker did with it.
+`POST /orders` gets a broker confirm before returning `202 Accepted`. The [RabbitMQ integration](https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-connect/) supplies the connection; it doesn't choose a queue for the consumer. The publisher uses `mandatory` with confirm tracking so an unroutable message fails instead of looking accepted. A message routed to an unread queue still gets confirmed.
 
-The API returns `202` after the broker confirms the publish. It publishes with `mandatory` and confirm tracking, so an unroutable message isn't silently accepted. A routed message can still sit in a queue the worker doesn't read. The worker acknowledges a delivery **after** writing the order's `processed` state to PostgreSQL. Seeing `processed` proves the write, not that RabbitMQ received the acknowledgment.
+If `202` comes back and the row stays pending, compare the publisher's routing key with the queue the worker subscribes to. If they match, use the order ID to follow the delivery into PostgreSQL. A publisher confirm and a consumer acknowledgment are separate signals.
 
-Run `aspire-academy check`. If the app is running, set `API_URL` to the API address. Submit an order, then set `ORDER_ID` from the response:
+<div class="predict">
 
-```bash
-curl -i "$API_URL/orders" -H 'Content-Type: application/json' \
-  -d '{"productId":2,"quantity":3}'
-curl "$API_URL/development/orders/$ORDER_ID"
-```
+**Predict:** The worker commits its update and then dies before RabbitMQ receives the acknowledgment. Is moving the acknowledgment before the update a fix?
 
-Which boundary has your order crossed when the second request still says `pending`?
+<details><summary>Check your answer</summary>
+
+No. Acking first creates a window where the broker drops the message and the worker hasn't written anything. With **at-least-once delivery**, leaving it unacknowledged allows another attempt, which may repeat work that already committed.
+
+</details>
+</div>
+
+Make the consumer **idempotent** using the order ID. Record the first fulfillment and mark the order processed in one atomic database write. A separate read-then-write check lets two consumers both see `pending`. Duplicate deliveries still need an acknowledgment but don't get a second fulfillment.
+
+Run `aspire-academy check`. It submits an order, waits for the worker's write, then publishes the same ID and payload again through RabbitMQ. Two deliveries and one durable fulfillment show that the duplicate reached the consumer and didn't repeat its effect. The replay models a duplicate, not a process crash. It doesn't test the separate gap between the HTTP handler inserting the row and publishing the message.

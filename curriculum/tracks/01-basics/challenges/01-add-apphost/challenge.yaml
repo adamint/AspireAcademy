@@ -5,13 +5,12 @@ xp: 100
 summary: Add an AppHost to Bazaar that runs the API and the web app.
 lesson: 02-add-an-apphost
 task: |
-  From the folder with `Bazaar.slnx`, run `aspire init --language csharp` or create `Bazaar.AppHost` by hand. Add that project to the solution if it isn't listed already.
-
-  Register `Bazaar.Api/Bazaar.Api.csproj` as `api` and `Bazaar.Web/Bazaar.Web.csproj` as `web`. Keep both HTTP endpoints, but mark only `web` as external. Leave `ApiBaseUrl` alone for now.
+  Add a C# AppHost named `Bazaar.AppHost` to `Bazaar.slnx`. It must run `Bazaar.Api` as `api` and `Bazaar.Web` as `web`. Both resources need an HTTP endpoint, but only `web` should be marked external. Leave `ApiBaseUrl` alone for now.
 hints:
-  - "Check which project each resource starts and which one a browser should open."
-  - "Use `AddDotnetProject(name, path)`. The path is relative to `Bazaar.AppHost/`, so the API is `../Bazaar.Api/Bazaar.Api.csproj`."
-  - "Chain `.WithExternalHttpEndpoints()` onto `web` only."
+  - "Separate the project each resource runs from the endpoint a browser should open."
+  - "Run the init command next to `Bazaar.slnx`. The resource registrations go in `Bazaar.AppHost/AppHost.cs`."
+  - "`aspire init --language csharp` scaffolds the host. Use `AddDotnetProject` for a path-based project registration and `WithExternalHttpEndpoints` to mark existing endpoints external."
+  - "An AppHost project path is relative to the AppHost: `builder.AddDotnetProject(\"api\", \"../Bazaar.Api/Bazaar.Api.csproj\")`."
 docs:
   - title: Add Aspire to an existing app
     url: https://aspire.dev/get-started/add-aspire-existing-app/

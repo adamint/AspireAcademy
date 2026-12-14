@@ -5,18 +5,18 @@ xp: 150
 summary: Start Bazaar from an xUnit test and check that the home page displays a seeded product.
 lesson: 01-first-test
 mode: run
+principles: [deterministic-tests]
 task: |
-  Use the supplied `Bazaar.Tests` project.
+  Add an AppHost integration test in `Bazaar.Tests`. Keep the named catalog volume by default and use `Bazaar:PersistCatalog=false` to start without it. In the test, use a fresh PostgreSQL catalog, never mount development data, and leave the order worker stopped.
 
-  1. In `Bazaar.AppHost/AppHost.cs`, attach the named PostgreSQL volume only when `Bazaar:PersistCatalog` is `true` (the default). Keep `postgres` and `catalogdb` in both cases. Expose the AppHost entry point with `public partial class Program { }`.
-  2. Write an xUnit class fixture named `BazaarFixture`. Give it a `StartAsync` helper that accepts AppHost arguments and always disables the catalog volume. Remove `worker` from the test builder before building: these tests read the catalog, not the order queue. Start the app, wait for `web` to be healthy with a deadline, and dispose the app after the class finishes.
-  3. In a partial test class named `BazaarTests`, use the fixture's `CreateHttpClient("web")` client to GET `/`. Assert that the page contains `Walnut desk organizer`, not just that the request succeeded.
+  Share one AppHost through a `BazaarFixture` class fixture. Accept AppHost arguments, wait for `web` with a deadline, and dispose the app on both success and failure. In the `BazaarTests` partial class, prove that GET `/` shows `Walnut desk organizer`.
 
   With Docker running, run `aspire-academy check`.
 hints:
   - "Would your test fail if the page still loaded but the product was missing?"
-  - "Keep `AddPostgres` and `AddDatabase` outside the condition. The test needs a database, just not your existing data."
-  - "Use `IAsyncLifetime` on the fixture, `IClassFixture<BazaarFixture>` on the test class, and `WaitForResourceHealthyAsync` before making the fixture available."
+  - "Change the mount in `Bazaar.AppHost/AppHost.cs`, and inspect it in `Bazaar.Tests/BazaarFixture.cs` before startup."
+  - "Use `IAsyncLifetime`, `DistributedApplicationTestingBuilder.CreateAsync<Program>`, and `WaitForResourceHealthyAsync`."
+  - "Guard only `WithDataVolume()` with `Bazaar:PersistCatalog` (default `true`). Pass `--Bazaar:PersistCatalog=false` last and exclude `worker` from the test builder."
 docs:
   - title: Write your first test
     url: https://aspire.dev/testing/write-your-first-test/

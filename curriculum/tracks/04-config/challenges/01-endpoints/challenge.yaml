@@ -5,14 +5,16 @@ xp: 125
 summary: Pin the API's local HTTP port, add a named endpoint, and expose the web app over HTTPS.
 lesson: 01-endpoints
 mode: run
+principles: []
 task: |
   1. Set the existing `api` endpoint named `http` to proxy port `5310`. Leave the listening target alone.
   2. Add an HTTP endpoint named `diagnostics` to `api`. It must serve the same routes but not be advertised to `web` by `WithReference(api)`. Don't mark any API endpoint external.
   3. Add `https://localhost:7200` alongside the existing HTTP URL in the active `Bazaar.Web` launch profile. Keep the external endpoints setting on `web`.
 hints:
-  - The API launch profile already declares an HTTP endpoint. Which port is a caller using, and which port is the process listening on?
-  - Use `WithEndpoint` to modify the existing `http` annotation. After creating `diagnostics`, set `ExcludeReferenceEndpoint` on just that binding.
-  - A launch profile accepts multiple URLs separated by semicolons. `WithExternalHttpEndpoints()` marks the HTTP and HTTPS endpoints already on `web`.
+  - Which port is a caller using, and which port is the process listening on? A second API listener doesn't need to be advertised to other services.
+  - Look at the API's existing `http` binding in the AppHost and the web project's active launch profile.
+  - Edit an existing binding with `WithEndpoint`. `WithExternalHttpEndpoints()` marks existing HTTP and HTTPS bindings without creating them.
+  - Set `endpoint.Port = 5310` on `http` using `createIfNotExists` set to false. Set `ExcludeReferenceEndpoint` on `diagnostics` only. Separate the web launch URLs with `;`.
 docs:
   - title: Inner-loop networking
     url: https://aspire.dev/fundamentals/networking-overview/

@@ -11,7 +11,10 @@ builder.Services.AddRecommendations();
 
 var app = builder.Build();
 
-await app.Services.GetRequiredService<ProductStore>().InitializeAsync();
+if (!app.Configuration.GetValue<bool>("Catalog:SeedExternally"))
+{
+    await app.Services.GetRequiredService<ProductStore>().InitializeAsync();
+}
 await app.Services.GetRequiredService<OrderStatusStore>().InitializeAsync();
 app.UseOutputCache();
 app.MapDefaultEndpoints();

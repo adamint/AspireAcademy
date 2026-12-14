@@ -5,12 +5,15 @@ xp: 100
 summary: Keep catalog rows when PostgreSQL gets a new container; leave the cache disposable.
 lesson: 03-keep-your-data
 mode: run
+principles: [backing-services, disposability]
 task: |
-  Give the `postgres` server a writable named volume at the data mount for its PostgreSQL 18 image. The replacement container must be able to reuse the same volume. Leave Redis resource `cache` without a volume; it can rebuild the product list from PostgreSQL.
+  Give the `postgres` server a writable named volume at the data mount for its PostgreSQL 18 image. The replacement container must be able to reuse the same volume. Don't persist Redis's response data in a named volume; it can rebuild the product list from PostgreSQL.
   `aspire-academy check` inspects the mounts, not a container restart. pgweb and the persistent container lifetime are optional.
 hints:
   - "Which resource owns the container filesystem? A logical database inside it doesn't own a mount."
-  - "Use `WithDataVolume()` on `postgres`. It selects the path for the configured image; don't use the PostgreSQL 17 mount path."
+  - "Look at the `AddPostgres` call in `Bazaar.AppHost/AppHost.cs`, not `AddDatabase`."
+  - "`WithDataVolume` picks the data directory for the image. `WithLifetime` changes when Aspire removes the container, not where PostgreSQL writes."
+  - "Chain `.WithDataVolume()` directly on `builder.AddPostgres(\"postgres\")`. Leave the `AddRedis` call without a volume."
 docs:
   - title: Persist data with volumes
     url: https://aspire.dev/fundamentals/persist-data-volumes/

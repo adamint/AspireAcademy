@@ -1,24 +1,51 @@
 ---
 title: Pass deployment settings as parameters
 order: 2
+xp: 20
 challenge: deploy-parameters-in-prod
 ---
 
-Give `postgres`, `api` and `worker` the same database password without copying it into any of their settings. If you override `POSTGRES_PASSWORD` on the server alone, the clients' connection strings still use the password PostgreSQL was configured with in the AppHost.
-
-Pass the secret `catalog-password` parameter to `AddPostgres` as its `password` argument. The integration uses that resource for both `POSTGRES_PASSWORD` and the password in the connection strings from `catalogdb`. Don't add a password setting to either client.
-
-## Follow the placeholder
-
-In the generated file, `web`'s `Store__Name` uses `${STORE_NAME}`. Follow the same pattern for the database: find the placeholder on `postgres`, then find it inside both `ConnectionStrings__catalogdb` values. If you see `${POSTGRES_PASSWORD}` in a client's connection string instead of `${CATALOG_PASSWORD}`, the client is still using the generated input.
-
-Publish leaves an unfilled `.env` template when it captures inputs. `secret: true` marks the value sensitive; it doesn't encrypt an `.env` you fill in later. Leave the template blank here. If you run locally later against an existing PostgreSQL volume, supply its current password under `Parameters:catalog-password`. Changing the input doesn't rotate a password in an initialized database.
+Changing `POSTGRES_PASSWORD` on the server alone can leave working DNS and a healthy container, yet both clients get `password authentication failed`. The server and DSNs now have different sources of truth. Trace the declared parameter all the way to its consumers, not just to the service where you set it.
 
 ```bash
 aspire-academy start deploy-parameters-in-prod
-# Wire the password input, then publish again.
-aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/parameters
-aspire-academy check
 ```
 
-Find `CATALOG_PASSWORD` in the new `.env`. Can you trace it to each of its three consumers in the Compose file without looking at the AppHost?
+Stay in the same workspace. After wiring the release inputs, republish:
+
+```bash
+aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/parameters
+```
+
+| Look in | Expect |
+|---|---|
+| `web.environment.Store__Name` | `${STORE_NAME}` |
+| `postgres.environment.POSTGRES_PASSWORD` | `${CATALOG_PASSWORD}` |
+| `api` and `worker` under `environment.ConnectionStrings__catalogdb` | Both DSNs use `${CATALOG_PASSWORD}` |
+| `.env` beside `docker-compose.yaml` | `CATALOG_PASSWORD=` with no value; no separate `POSTGRES_PASSWORD` input |
+
+A secret declaration tells Aspire how to treat the parameter. It doesn't encrypt a literal you put into the AppHost, a Dockerfile or `.env`. Keep deployment-specific values outside the build (twelve-factor config), then give each consumer the same input to prevent config drift. See [external parameters](https://aspire.dev/fundamentals/external-parameters/) for how Aspire resolves run-time inputs.
+
+<div class="predict">
+
+**Predict:** The password works with local user secrets. The Compose template ships with an empty `CATALOG_PASSWORD=`. Did publish fail?
+
+<details><summary>Check your answer</summary>
+
+No. The model declares the input, the artifact references it and the deployment supplies the value. Local user secrets aren't part of the release.
+
+</details>
+</div>
+
+<div class="predict">
+
+**Predict:** A filled `.env` was committed. Does replacing it with the blank template fix the leak?
+
+<details><summary>Check your answer</summary>
+
+No. Rotate the exposed password and remove the filled file from version control. Making the template blank doesn't invalidate the old value or erase it from history.
+
+</details>
+</div>
+
+Run `aspire-academy check`. Compare the two DSNs character for character around `Password=` before you look for a typo in the supplied password.

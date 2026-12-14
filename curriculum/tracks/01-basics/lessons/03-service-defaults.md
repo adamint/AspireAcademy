@@ -1,27 +1,27 @@
 ---
 title: ServiceDefaults and health checks
-order: 3
+order: 2
+xp: 20
 challenge: basics-service-defaults
 ---
 
-Give `api` and `web` a readiness probe. A process can be Running before it's ready to serve requests.
+Make the AppHost probe `/health` on both services. On `api`, the grader can make the catalog check fail for one request while the process keeps running.
 
-```bash
-dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults
-dotnet sln Bazaar.slnx add Bazaar.ServiceDefaults
-dotnet add Bazaar.Api reference Bazaar.ServiceDefaults
-dotnet add Bazaar.Web reference Bazaar.ServiceDefaults
-```
+Read the [ServiceDefaults template](https://aspire.dev/get-started/csharp-service-defaults/), especially `Extensions.cs`. It belongs to your solution: it registers health checks, instruments logs, metrics, and traces, and enables OTLP export if an endpoint is configured. It also adds discovery and a [resilience pipeline](/tracks/resilience/01-deadline/) to factory-created HTTP clients, not clients made with `new HttpClient()`.
 
-In each `Program.cs`, call `builder.AddServiceDefaults()` before `builder.Build()` and `app.MapDefaultEndpoints()` after it. The shared project belongs to your app. The template configures OpenTelemetry and adds resilience and service discovery to factory-created `HttpClient` instances (not `new HttpClient()`). Export still needs an OTLP destination.
+**Running, alive, and ready aren't synonyms.** Running is a process state. Readiness tells a caller or orchestrator whether to send work; liveness tells a supervisor whether a restart might help. A temporary catalog outage can justify withholding traffic without restarting a healthy process.
 
-`MapDefaultEndpoints()` maps two routes in Development. Both Bazaar launch profiles are named `http` and set `ASPNETCORE_ENVIRONMENT=Development`.
+The template's `/health` includes all registered checks; `/alive` includes only checks tagged `live`. Its `self` check doesn't test the catalog. Both routes are Development-only. An AppHost probe calls an existing route; registering the probe doesn't create that route or configure production traffic handling.
 
-- `/health` runs all registered checks and returns 503 if the result is unhealthy.
-- `/alive` runs only checks tagged `live`. The template's `self` check says nothing about the catalog or a database.
+<div class="predict">
 
-In `Bazaar.AppHost/AppHost.cs`, chain `.WithHttpHealthCheck("/health")` onto both resources. This tells the AppHost what to probe; it doesn't create a route in either service.
+**Predict:** What does each route return with `?simulate-not-ready=1`? What does a `404` from `/health` mean if the unmodified template is running in Production?
 
-## Try it
+<details><summary>Check your answer</summary>
 
-Run `aspire-academy check`. On the API, `?simulate-not-ready=1` makes the starter's untagged check fail. Predict the status from `/health` and `/alive` with that query before you look at the results.
+In Development, `/health` returns `503` because the catalog check runs and fails. `/alive` returns `200` because the check isn't tagged `live`. In Production, `404` means the template didn't map the route, not that it ran a readiness check and failed.
+
+</details>
+</div>
+
+Run `aspire-academy check`. If both routes look right but the probe check fails, look at the probe's path in `Bazaar.AppHost/AppHost.cs`, not the endpoint mapping in `Bazaar.Api`.

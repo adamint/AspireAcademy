@@ -1,0 +1,74 @@
+id: observability-dashboard-commands
+title: Restore the catalog cache command
+order: 2
+xp: 150
+summary: Diagnose a failed maintenance command and refresh the stale list without clearing other Redis data.
+lesson: 02-dashboard-commands
+mode: run
+principles: [partial-failure]
+task: |
+  Run the supplied **Clear catalog cache** action on `api` when the product list is stale. Find out why the action fails even though you can still look up the product.
+  Fix the API's Development settings, then run the same action and check that the list reflects the stored price. Keep the list cached, keep unrelated Redis state intact, and leave the command and route as supplied.
+hints:
+  - An unsuccessful operation doesn't mean the whole API is down. Compare the item route, the cached list, and the command result.
+  - Filter Structured Logs to `api` just after running the action. The warning names the missing setting. Read the cache policy in `Bazaar.Api/Program.cs` to see which tag needs eviction.
+  - In `Bazaar.Api/appsettings.Development.json`, set `CatalogMaintenance:EvictionTag` to the tag used by the list, not the route name.
+docs:
+  - title: HTTP commands
+    url: https://aspire.dev/fundamentals/http-commands/
+checks:
+  - id: warm-catalog
+    name: The product list shows the seeded price
+    type: http
+    resource: api
+    path: /products
+    json:
+      /4/price: "42"
+  - id: change-price
+    name: The price can be changed without touching the cached list
+    type: http
+    resource: api
+    path: /development/catalog/5/price
+    method: PUT
+    body: '{"price":51.25}'
+    status: 204
+  - id: live-price
+    name: An uncached lookup sees the new price
+    type: http
+    resource: api
+    path: /products/5
+    json:
+      /price: "51.25"
+  - id: stale-list
+    name: The list is still stale before maintenance
+    type: http
+    resource: api
+    path: /products
+    json:
+      /4/price: "42"
+    hint: Leave output caching on. The list shouldn't see new prices until eviction.
+  - id: run-catalog-command
+    name: The local API resource command succeeds
+    type: invoke
+    resource: api
+    command: clear-catalog-cache
+    hint: Run the action on api and read its structured warning to find the missing setting.
+  - id: refreshed-list
+    name: The list now shows the stored price
+    type: http
+    resource: api
+    path: /products
+    json:
+      /4/price: "51.25"
+    hint: A successful command can still evict the wrong tag. Compare the list after running it.
+  - id: unrelated-cache-preserved
+    name: Catalog maintenance leaves unrelated Redis state alone
+    type: http
+    resource: api
+    path: /development/cache/unrelated
+    json:
+      /exists: "true"
+    hint: Keep the supplied tag eviction; don't clear the Redis database.
+wrongFails:
+  wrong-tag: [refreshed-list]
+  clears-whole-cache-db: [unrelated-cache-preserved]

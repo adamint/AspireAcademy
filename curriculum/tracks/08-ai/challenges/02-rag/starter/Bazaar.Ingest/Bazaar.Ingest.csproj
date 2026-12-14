@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Aspire.Npgsql" Version="17.0.1" />
+    <PackageReference Include="Aspire.OpenAI">
+      <Version>17.0.1-preview.1.26602.2</Version>
+    </PackageReference>
+    <PackageReference Include="Aspire.Qdrant.Client" Version="17.0.1" />
+    <ProjectReference Include="../Bazaar.ServiceDefaults/Bazaar.ServiceDefaults.csproj" />
+    <Compile Include="../Bazaar.Api/ProductStore.cs" Link="ProductStore.cs" />
+  </ItemGroup>
+</Project>

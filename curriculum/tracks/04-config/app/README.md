@@ -1,9 +1,5 @@
 # Bazaar
 
-Bazaar starts this track with a PostgreSQL catalog, Redis output caching, and a RabbitMQ order worker that records status in PostgreSQL.
+Bazaar starts from the end of Integrations: a PostgreSQL catalog, Redis output caching, and a RabbitMQ worker that records order status in PostgreSQL. Moving here from another track creates a sibling `bazaar-config` workspace.
 
-```bash
-aspire-academy start config-endpoints
-```
-
-Keep this workspace for `config-external-service`, `config-secrets`, and `config-connection-string`. Run `aspire-academy task` for the current challenge and `aspire-academy check` to grade it. The check supplies the partner fixture and synthetic credentials; you don't need your own.
+Keep this workspace from `config-endpoints` through `config-environments`. Run `aspire-academy task` to see the current challenge and `aspire-academy check` to grade it. You don't need a partner account, payment key, or separate reporting server.

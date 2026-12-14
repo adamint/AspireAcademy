@@ -1,0 +1,73 @@
+id: resilience-circuit-breaker
+title: Open the circuit, then recover
+order: 3
+xp: 150
+summary: Stop sending traffic to a failing supplier without getting stuck in fallback after it recovers.
+lesson: 03-circuit-breaker
+principles: [circuit-breaking]
+mode: run
+task: |
+  Use the `supplier-breaker` client in `Bazaar.Api/SupplierBreaker.cs`. Two consecutive 503s from the supplier within five seconds must open the circuit for about three seconds. A new request while it's open must return 503 within one second without reaching the supplier. Don't retry on this route. When the supplier recovers, allow a probe and resume successful calls without restarting the API.
+hints:
+  - "Returning 503 quickly doesn't prove the circuit opened. Compare the supplier's attempt count before and after the next caller."
+  - "Make the policy in `SupplierBreaker.cs` live on the named client, not inside the handler for each incoming request."
+  - "In the standard pipeline set `MinimumThroughput`, `FailureRatio`, `SamplingDuration` and `BreakDuration`; disable retries for this GET."
+  - "Use a minimum throughput of 2 and a failure ratio of 1 in the sampling window. Don't hold it open manually."
+checks:
+  - id: supplier-down
+    name: Supplier process responds with a simulated outage
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"down"}'
+    status: 204
+  - id: first-failure
+    name: First outbound failure becomes a 503
+    type: http
+    resource: api
+    path: /supplier/breaker-stock
+    status: 503
+  - id: second-failure
+    name: Second outbound failure crosses the threshold
+    type: http
+    resource: api
+    path: /supplier/breaker-stock
+    status: 503
+  - id: open-fast
+    name: Open circuit rejects the next call quickly
+    type: http
+    resource: api
+    path: /supplier/breaker-stock
+    status: 503
+    maxSeconds: 1
+  - id: no-traffic-while-open
+    name: Only the first two calls reached the supplier
+    type: http
+    resource: supplier
+    path: /faults/stats
+    json: {"/requestCount": "2"}
+  - id: supplier-recovers
+    name: Supplier clears the fault without changing its counters
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"none","resetStats":false}'
+    status: 204
+  - id: probe-recovers
+    name: A successful probe gets live data
+    type: http
+    resource: api
+    path: /supplier/breaker-stock
+    within: 8
+    json: {"/available": "12"}
+  - id: closed-permits-traffic
+    name: Calls after the probe also reach the supplier
+    type: http
+    resource: api
+    path: /supplier/breaker-stock
+    json: {"/available": "12"}
+wrongFails:
+  never-closes: [probe-recovers, closed-permits-traffic]
+  default-threshold: [no-traffic-while-open]

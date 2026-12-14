@@ -1,13 +1,23 @@
 ---
 title: Reference the shipping partner
 order: 2
+xp: 20
 challenge: config-external-service
 ---
 
-Add a quote endpoint without making the catalog wait on the shipping partner. `AddExternalService` models an address for a service someone else runs. `WithReference` supplies that address to `api`; don't put the partner on the API's startup path.
+A partner can move the quote endpoint from `/v1/` to `/v2/` without changing the quote operation. Put the versioned base URL in AppHost configuration and keep only the relative operation path in the client. A reference supplies an address; it doesn't schedule or supervise the remote process. See [the external service API](https://aspire.dev/reference/api/csharp/aspire.hosting/externalservicebuilderextensions/methods/#addexternalservice).
 
-The supplied `Parameters:shipping-url` ends in `/v1/`. Set the named client's base address to `https+http://shipping/` and ask for `quote.json`. [Service discovery](https://aspire.dev/fundamentals/service-discovery/) prepends the discovered path. Request `/v1/quote.json` yourself and the partner sees `/v1/v1/quote.json`.
+<div class="predict">
 
-Use a two-second `HttpClient.Timeout` on `shipping`. That's the budget for the whole HTTP call, not a fresh two seconds per retry. Reject an empty object: a missing amount isn't a zero-price quote. Return a generic 502 for invalid JSON, missing fields, an upstream HTTP error or a timeout, without swallowing caller cancellation.
+**Predict:** Discovery resolves `shipping` to `https://partner.example/v1/`. What path does the partner receive if your client also requests `/v1/quote.json`?
 
-In the same workspace run `aspire-academy start config-external-service`, then `aspire-academy check` when ready. The supplied Development fixture stands in for the network after service discovery has resolved the URI. It checks the resolved path and gives you a valid, empty and slow response without another terminal or a live account.
+<details><summary>Check your answer</summary>
+
+`/v1/v1/quote.json`. The Aspire resolver prepends the discovered path, which isn't the same as resolving a root-relative path against a plain `HttpClient.BaseAddress`.
+
+</details>
+</div>
+
+A 200 from the partner doesn't prove the quote is usable. Treat an absent amount differently from zero and keep caller cancellation distinct from an upstream failure. The [Resilience track](/tracks/resilience/) covers how retries spend a caller's deadline.
+
+Run `aspire-academy check`. The supplied transport sees the request after discovery and returns valid, empty, and slow responses without an account or a second process.

@@ -7,6 +7,24 @@ public static class AcademyFixtures
     {
         if (app.Environment.IsDevelopment())
         {
+            var catalogRemoved = 0;
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Path.StartsWithSegments("/products") && Volatile.Read(ref catalogRemoved) == 1)
+                {
+                    context.Response.StatusCode = StatusCodes.Status410Gone;
+                    return;
+                }
+
+                await next(context);
+            });
+
+            app.MapPost("/_academy/remove-catalog", () =>
+            {
+                Interlocked.Exchange(ref catalogRemoved, 1);
+                return Results.NoContent();
+            });
+
             app.MapPost("/_academy/rename-first-product", (RenameProduct update) =>
             {
                 products[0] = products[0] with { Name = update.Name };

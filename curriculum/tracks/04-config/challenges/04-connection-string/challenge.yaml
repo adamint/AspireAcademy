@@ -5,16 +5,16 @@ xp: 150
 summary: Reference a reporting database managed outside Bazaar while leaving the local catalog database in place.
 lesson: 04-connection-string
 mode: run
+principles: [partial-failure, twelve-factor-config]
 task: |
-  1. Declare an optional secret parameter named `reporting-dsn` for an existing PostgreSQL connection string. Leave `payments-key` optional too.
-  2. Model `reporting` with the expression overload of `AddConnectionString`, using the parameter as the whole connection string.
-  3. Add an optional reference to `reporting` from `api`. Keep the existing `catalogdb` reference. Don't start a new database or add a wait for `reporting`.
-  4. In Development only, map `GET /reporting/database`. Read `GetConnectionString("reporting")` on each request and query `current_database()`. Return the result as `{"database":"..."}`.
-  5. Return a generic 503 titled `Reporting database unavailable.` if the DSN is missing or invalid or opening or querying the database fails. Don't include the DSN or exception details in the response. The catalog must stay available.
+  - `api` gets a separate `reporting` connection string from the optional, secret `reporting-dsn` input. Bazaar still runs `catalogdb`; it neither runs nor waits for the reporting server. `payments-key` remains optional.
+  - In Development, `GET /reporting/database` returns `{"database":"..."}` with the result of PostgreSQL's `current_database()`. Changes to the reporting DSN take effect on the next request.
+  - Missing, invalid and unreachable reporting connections all return a generic 503 titled `Reporting database unavailable.` Never return the DSN or exception details. The catalog still serves products.
 hints:
-  - The reporting team owns the server. Bazaar needs a configuration value, not another running resource.
-  - Use `ReferenceExpression.Create` with the parameter as its only value and reference the resulting connection string resource from `api`.
-  - Bazaar.Api already has Npgsql. Open a separate connection from the reporting DSN in the route rather than using the catalog data source.
+  - Treat reporting as a separate failure domain. The catalog can answer even if reporting has no connection.
+  - Model the connection in Bazaar.AppHost, then read the current DSN inside the API handler. Bazaar.Api already has Npgsql.
+  - 'Use `AsOptional()` on the secret parameter, the expression overload of `AddConnectionString`, and `WithReference(reporting, optional: true)` on `api`.'
+  - Build the expression with `ReferenceExpression.Create($"{reportingDsn}")`. Call `GetConnectionString("reporting")` inside the request handler and open a separate connection for the query.
 docs:
   - title: External parameters and connection strings
     url: https://aspire.dev/fundamentals/external-parameters/
@@ -22,11 +22,12 @@ docs:
     url: https://aspire.dev/reference/api/csharp/aspire.hosting/connectionstringbuilderextensions/methods/#addconnectionstring
 parameters:
   payments-key: ""
-  reporting-dsn: Host=127.0.0.1;Port=1;Database=aa_reporting_unavailable;Username=fixture;Timeout=2
+  reporting-dsn: ""
 wrongFails:
   manual-environment: [api-references-reporting, api-gets-reporting-connection-string]
-  points-reporting-at-catalog: [reporting-references-dsn, reporting-unavailable, reporting-fixture-selects-first-database, reporting-uses-first-database, reporting-fixture-selects-second-database, reporting-uses-second-database]
+  points-reporting-at-catalog: [reporting-references-dsn, reporting-blank, reporting-fixture-makes-database-unavailable, reporting-unavailable, reporting-fixture-selects-first-database, reporting-uses-first-database, reporting-fixture-selects-second-database, reporting-uses-second-database]
   canned-db-name: [reporting-uses-second-database]
+  required-reporting-dsn: [reporting-dsn-is-optional, reporting-blank, reporting-fixture-makes-database-unavailable, reporting-unavailable, catalog-stays-available, payment-key-is-not-required, reporting-fixture-selects-first-database, reporting-uses-first-database, reporting-fixture-selects-second-database, reporting-uses-second-database]
 checks:
   - id: reporting-is-connection-string
     name: Reporting is a connection string resource
@@ -40,6 +41,12 @@ checks:
     resource: reporting-dsn
     secret: true
     hint: Declare `reporting-dsn` with `AddParameter` and `secret` set to true.
+  - id: reporting-dsn-is-optional
+    name: The reporting input can be blank
+    type: parameter
+    resource: reporting-dsn
+    required: false
+    hint: A missing DSN disables reporting, not the API. Mark the input optional.
   - id: api-references-reporting
     name: The API references the reporting connection string
     type: reference
@@ -73,6 +80,23 @@ checks:
     to: reporting
     present: false
     hint: A reporting outage shouldn't prevent the catalog API from starting.
+  - id: reporting-blank
+    name: Bazaar starts with a blank reporting DSN and returns a generic 503
+    type: http
+    resource: api
+    path: /reporting/database
+    status: 503
+    json:
+      /title: Reporting database unavailable.
+    hint: Make the input and reference optional and handle an empty value in the route.
+  - id: reporting-fixture-makes-database-unavailable
+    name: The fixture gives reporting an address that won't accept connections
+    type: http
+    resource: api
+    method: POST
+    path: /development/reporting/unavailable
+    status: 204
+    hint: Keep the supplied fixture. It expects no initial reporting DSN.
   - id: reporting-unavailable
     name: An unreachable reporting database returns a generic 503
     type: http

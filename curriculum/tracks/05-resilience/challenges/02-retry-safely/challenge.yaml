@@ -1,0 +1,97 @@
+id: resilience-retry-safely
+title: Retry the read, not the write
+order: 2
+xp: 150
+summary: Recover from two transient read failures without repeating a reservation or sustaining an outage.
+lesson: 02-retry-safely
+principles: [retries-backoff-jitter]
+mode: run
+task: |
+  Configure `supplier-retry` in `Bazaar.Api/SupplierRetry.cs`. `GET /supplier/stock` must succeed when the first two supplier attempts return 500, using two retries with exponential backoff and jitter. Start with about a 220ms delay and keep jitter small enough that the second delay is observably longer. If the supplier keeps failing, make no more than three attempts in all and return 503 within three seconds.
+
+  A successful `POST /supplier/reservations` returns 201. When the supplier commits a reservation but responds 500, return 503 without another POST. Keep the deadline client's no-retry behavior from the previous lab.
+hints:
+  - "A 500 describes a missing successful response, not a missing side effect. Only retry work whose result is safe to repeat."
+  - "Stock reads and reservation writes both use the named client in `SupplierRetry.cs`. Do not change global ServiceDefaults."
+  - "Replace the inherited pipeline. Use `Retry.MaxRetryAttempts`, `Retry.DisableForUnsafeHttpMethods()` and a jittered exponential delay."
+  - "Two retries means three sends. A delay generator can return `220ms × 2^AttemptNumber × uniform(0.9, 1.1)`; leave time for both delays inside the total budget."
+docs:
+  - title: HTTP resilience strategies
+    url: https://learn.microsoft.com/dotnet/core/resilience/http-resilience
+checks:
+  - id: fail-first-two
+    name: Supplier fails exactly its first two business calls
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"flaky","failFirst":2}'
+    status: 204
+  - id: transient-get-recovers
+    name: One stock request recovers from two 500s
+    type: http
+    resource: api
+    path: /supplier/stock
+    maxSeconds: 3
+    json: {"/available": "12"}
+  - id: spaced-get-attempts
+    name: Supplier sees exactly three GETs with growing gaps
+    type: http
+    resource: supplier
+    path: /faults/stats
+    json: {"/getCount": "3", "/growingRetrySpacing": "true"}
+  - id: supplier-fails-continuously
+    name: Supplier stops succeeding and clears previous counters
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"error"}'
+    status: 204
+  - id: permanent-failure-bounded
+    name: A read still fails within the budget
+    type: http
+    resource: api
+    path: /supplier/stock
+    maxSeconds: 3
+    status: 503
+  - id: capped-get-attempts
+    name: Persistent errors never get a fourth send
+    type: http
+    resource: supplier
+    path: /faults/stats
+    json: {"/getCount": "3"}
+  - id: failed-post-reported
+    name: Commit followed by 500 remains a failed reservation response
+    type: http
+    resource: api
+    method: POST
+    path: /supplier/reservations
+    status: 503
+  - id: no-post-retry
+    name: Only one reservation was attempted and recorded
+    type: http
+    resource: supplier
+    path: /faults/stats
+    json: {"/postCount": "1", "/acceptedReservations": "1"}
+  - id: reset-reservations
+    name: Supplier accepts fresh reservations again
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"none"}'
+    status: 204
+  - id: healthy-post-still-works
+    name: The policy does not disable reservation writes
+    type: http
+    resource: api
+    method: POST
+    path: /supplier/reservations
+    status: 201
+    json: {"/reservationId": "1"}
+wrongFails:
+  no-retry: [transient-get-recovers, spaced-get-attempts, capped-get-attempts]
+  retry-post: [no-post-retry]
+  fixed-delay: [spaced-get-attempts]
+  unbounded-retry: [capped-get-attempts]

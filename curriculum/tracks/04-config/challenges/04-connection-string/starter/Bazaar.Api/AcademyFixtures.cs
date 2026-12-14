@@ -9,12 +9,18 @@ static class AcademyFixtures
     public static void MapAcademyFixtures(this WebApplication app)
     {
         var config = app.Configuration;
-        if (!app.Environment.IsDevelopment() || config.GetConnectionString("reporting") != FixtureDsn)
+        if (!app.Environment.IsDevelopment() || !string.IsNullOrEmpty(config.GetConnectionString("reporting")))
         {
             return;
         }
 
         const string reportingSetting = "ConnectionStrings:reporting";
+        app.MapPost("/development/reporting/unavailable", () =>
+        {
+            config[reportingSetting] = FixtureDsn;
+            return Results.NoContent();
+        });
+
         // Use the fresh grader server, but connect to a different database without writing any data.
         app.MapPost("/development/reporting/use/{database}", (string database) =>
         {

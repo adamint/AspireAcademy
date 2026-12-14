@@ -5,17 +5,15 @@ xp: 150
 summary: Diagnose why the product list misses Redis, without caching product detail.
 lesson: 02-redis
 mode: run
+principles: [cache-staleness, disposability]
 task: |
-  Keep the product list in Redis without caching product detail.
+  Add Redis hosting (17.0.1) and give `api` a connection and startup wait for `cache`.
 
-  1. Add `Aspire.Hosting.Redis` (17.0.1) to the AppHost. Add Redis resource `cache`; `api` must reference it and wait for it.
-  2. Use the supplied Redis client package in `Bazaar.Api`: call `builder.AddRedisOutputCache("cache")` and `app.UseOutputCache()`.
-  3. Cache only `GET /products`. Tag the policy `catalog` and set its expiration to two minutes. `GET /products/{id}` must keep reading PostgreSQL.
-
-  `aspire-academy check` reads both routes, changes product 5's price in PostgreSQL, and reads them again. The list should keep the old price until the supplied Development endpoint evicts the `catalog` tag from Redis. Detail should see the edit right away.
+  After a PostgreSQL price edit, `GET /products` must keep returning the old response from Redis until the supplied Development endpoint evicts the `catalog` tag. The next list request must show the edit. `GET /products/{id}` must show the edit right away.
 hints:
-  - "After registering the Redis store and middleware, which route actually opts into caching?"
-  - "Put the policy on the list route, not on both routes or on the whole API."
+  - "The response store and the policy that opts a request into caching are separate. Which of the two routes should skip the handler on a hit?"
+  - "Register the store and middleware in `Bazaar.Api/Program.cs`; put the policy on the list route in that file."
+  - "Use `AddRedisOutputCache` with the injected `cache` connection and `UseOutputCache`, then opt in with `CacheOutput`."
   - 'Append `.CacheOutput(policy => policy.Tag("catalog").Expire(TimeSpan.FromMinutes(2)))` to the list endpoint.'
 docs:
   - title: Set up Redis output caching in the AppHost
@@ -56,7 +54,7 @@ checks:
     json:
       "/4/id": "5"
       "/4/price": "42.00"
-    hint: Keep the list backed by ProductStore; this request starts with a fresh database.
+    hint: Keep the list backed by ProductStore and let catalog-seed populate the fresh database.
   - id: prime-detail
     name: The first detail response has product 5 at its starting price
     type: http

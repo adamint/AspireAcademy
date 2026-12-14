@@ -1,13 +1,23 @@
 ---
 title: Connect to an existing reporting database
 order: 4
+xp: 20
 challenge: config-connection-string
 ---
 
-Give Bazaar a reporting connection without asking it to run the reporting database. The reporting team owns that server. Bazaar still owns `catalogdb`, and reporting failures shouldn't affect it.
+An optional dependency has two failure cases: it isn't configured, or it was configured but can't serve the request. Let Bazaar start in the first case. In the second, fail the reporting request at the point of use; don't put reporting in the catalog's startup or readiness path.
 
-Model `reporting` with the [expression overload of `AddConnectionString`](https://aspire.dev/reference/api/csharp/aspire.hosting/connectionstringbuilderextensions/methods/#addconnectionstring). The optional `reporting-dsn` secret is the **whole** connection string. An optional reference gives `api` `ConnectionStrings__reporting` when configured, without adding a server or blocking startup.
+The [parameter and the connection reference](https://aspire.dev/fundamentals/external-parameters/) control different things: whether the input must have a value and whether injection may proceed without one. A missing optional input can be omitted from the environment, but an explicitly supplied empty value is still empty. Handle both. Aspire 17.0.1's `publish-manifest` step doesn't support optional parameter inputs; this lab grades run mode.
 
-Read the reporting DSN in the Development-only `/reporting/database` handler. Open that connection and ask PostgreSQL `select current_database()`; don't return the `Database` field from the DSN. If reporting can't connect or run the query, return a generic 503 and leave the catalog alone.
+<div class="predict">
 
-Run `aspire-academy start config-connection-string` in the same workspace, then `aspire-academy check`. The grader clears the payments key and supplies an unreachable DSN. It checks that the catalog works, then points only reporting at two databases in its disposable PostgreSQL instance.
+**Predict:** `catalogdb` is healthy and reporting's input is valid, but the reporting server refuses connections after startup. Would making the input required prevent that failure?
+
+<details><summary>Check your answer</summary>
+
+No. A required parameter proves a value exists, not that any service can use it. Fail the query without returning credentials or exception details, and leave the catalog on its own connection.
+
+</details>
+</div>
+
+Run `aspire-academy check`. It starts Bazaar with both optional inputs blank, then changes reporting to an unreachable address and to two working databases in the disposable PostgreSQL instance.

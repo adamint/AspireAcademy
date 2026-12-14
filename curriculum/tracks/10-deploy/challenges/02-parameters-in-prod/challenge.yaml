@@ -5,15 +5,17 @@ xp: 150
 summary: Keep the store name and database password configurable without putting deployment values in the AppHost.
 lesson: 02-parameters-in-prod
 mode: publish
+principles: [config-drift, twelve-factor-config]
 task: |
   Use one deployment input for the PostgreSQL server and its clients. Declare a secret named `catalog-password` and use it for `postgres`. Don't put a password in source or appsettings.
   Keep `store-name` non-secret and wired to `Store__Name` on `web`. Keep `api` and `worker` using `catalogdb` for their database connections.
 
   Publish to `aspire-output/parameters`. In `docker-compose.yaml`, follow the server's password and the clients' database connection strings back to the same unfilled entry in `.env`. There should be no separate `postgres-password` input.
 hints:
-  - "If you set only the server's environment variable, what would the clients' connection strings still use?"
-  - "Look for the PostgreSQL hosting API that takes a password parameter rather than a string."
-  - "Pass AddParameter(\"catalog-password\", secret: true) as the password argument to AddPostgres. Leave the clients' catalogdb references in place."
+  - "Compare the server's credential source with the source used to construct the clients' connection strings."
+  - "Start at PostgreSQL's resource declaration in the AppHost, not at either of the client registrations."
+  - "The PostgreSQL hosting integration accepts a parameter resource for the server password."
+  - "Pass AddParameter(\"catalog-password\", secret: true) as the password argument to AddPostgres and leave both catalogdb references in place."
 docs:
   - title: External parameters
     url: https://aspire.dev/fundamentals/external-parameters/
@@ -85,6 +87,30 @@ checks:
     variable: ConnectionStrings__messaging
     value: "{messaging.connectionString}"
     hint: Keep WithDeploymentBroker on the worker; without an external broker setting, it should use messaging.
+  - id: compose-store-parameter
+    name: The exported storefront reads the store name from a Compose input
+    type: artifact
+    path: docker-compose.yaml
+    yaml:
+      /services/web/environment/Store__Name: '${STORE_NAME}'
+    hint: Check the published environment on web for a placeholder rather than a store name.
+  - id: compose-shared-catalog-parameter
+    name: Both catalog DSNs use the same release input as PostgreSQL
+    type: artifact
+    path: docker-compose.yaml
+    yaml:
+      /services/postgres/environment/POSTGRES_PASSWORD: '${CATALOG_PASSWORD}'
+      /services/api/environment/ConnectionStrings__catalogdb: 'Host=postgres;Port=5432;Username=postgres;Password=${CATALOG_PASSWORD};Database=catalogdb'
+      /services/worker/environment/ConnectionStrings__catalogdb: 'Host=postgres;Port=5432;Username=postgres;Password=${CATALOG_PASSWORD};Database=catalogdb'
+    notContains: grader-only-db-input
+    hint: Follow the interpolation in the exported connection strings, not just the server environment.
+  - id: compose-unfilled-catalog-input
+    name: The Compose template has one unfilled catalog password input
+    type: artifact
+    path: .env
+    contains: "CATALOG_PASSWORD=\n"
+    notContains: POSTGRES_PASSWORD=
+    hint: The template should list catalog-password without a value and should not list a fallback PostgreSQL password.
 wrongFails:
-  run-only-parameters: [store-name-input, storefront-uses-input, database-secret, postgres-uses-input, api-uses-catalog-password, worker-uses-catalog-password]
-  divergent-password-inputs: [api-uses-catalog-password, worker-uses-catalog-password]
+  literal-store-name: [compose-store-parameter]
+  literal-client-password: [compose-shared-catalog-parameter]

@@ -1,20 +1,38 @@
 ---
 title: Service discovery
-order: 4
+order: 3
+xp: 20
 challenge: basics-service-discovery
 ---
 
-Replace the fixed API address so the storefront still works when the API's port changes.
+The storefront reads `localhost:5100` even when the API moved. Make `web` fetch the live catalog using the `api` resource name, and start `web` only when `api` is ready.
 
-Remove `ApiBaseUrl` from `Bazaar.Web/appsettings.json` and set the named `api` client's base address to `new Uri("https+http://api")` in `Bazaar.Web/Program.cs`. The scheme list prefers HTTPS if an HTTPS endpoint is configured for `api`, otherwise it uses an HTTP endpoint. It doesn't retry a failed HTTPS request over HTTP.
+## Two dependencies
 
-In `Bazaar.AppHost/AppHost.cs`, add `.WithReference(api)` and `.WaitFor(api)` to `web`. They solve different problems:
+**Address.** `WithReference(catalog)` injects the catalog's HTTPS URL into the caller as `services__catalog__https__0`: service, scheme, index. The [configured resolver](/tracks/basics/03-service-defaults/) reads that configuration. It resolves `https+http://catalog` by choosing an available scheme in that order. This isn't DNS for C# project resources and isn't transport-failure fallback. See [service discovery](https://aspire.dev/fundamentals/service-discovery/).
 
-- `WithReference(api)` gives `web` the API's endpoint configuration, such as `services__api__http__0`. The [configured client](/tracks/basics/03-service-defaults/) resolves the logical name `api` from it.
-- `WaitFor(api)` gates `web` startup on `api` running, passing any registered health checks, and finishing its ready event. It doesn't supply an address or protect `web` from a later API failure. Don't wait for completion: the API is meant to keep running.
+**Startup.** `WaitForStart` gates on Running and ignores health. `WaitFor` also waits for registered health checks to pass and the ready event to finish. `WaitForCompletion` waits for the dependency to exit with the expected exit code (zero by default). A server that should keep accepting requests isn't a completion dependency.
 
-The logical address works wherever the environment supplies a resolvable endpoint for `api`.
+<div class="predict">
 
-## Try it
+**Predict:** `web` has the API endpoints in its environment, but a client created with `new HttpClient()` can't resolve the logical URL. Would adding a startup wait fix it? If the configured client selects HTTPS and rejects the certificate, does discovery try HTTP next?
 
-Run `aspire-academy check`. It loads the storefront, renames one product through the starter's Development-only API route, then loads the storefront again. Could it pass both page checks if the web app rendered a copy of the seed data?
+<details><summary>Check your answer</summary>
+
+No to both. The client needs the discovery handler that the factory adds. Scheme selection happens before the request; an invalid certificate doesn't tell discovery to try a different endpoint scheme.
+
+</details>
+</div>
+
+<div class="predict">
+
+**Predict:** `api` passed its readiness checks and `web` started. A new API version removes `/products` and returns `410`. Does `web` stop? Can it still render the live catalog?
+
+<details><summary>Check your answer</summary>
+
+The startup gate already opened, so `web` can stay alive while its request to `api` fails. A startup dependency isn't an availability guarantee. The caller still needs a runtime failure policy.
+
+</details>
+</div>
+
+Run `aspire-academy check`. It renames a product, then makes the catalog route unavailable. Compare the storefront's response with its liveness probe after the failure.

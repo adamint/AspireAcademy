@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
+using RabbitMQ.Client;
 
 static class AcademyFixtures
 {
@@ -33,6 +35,31 @@ static class AcademyFixtures
         app.MapGet("/development/orders/recent/{productId:int}/{quantity:int}", async (
             int productId, int quantity, [FromServices] OrderStatusStore orders, CancellationToken ct) =>
             await orders.FindLatestAsync(productId, quantity, ct) is { } order ? Results.Ok(order) : Results.NotFound());
+        app.MapPost("/development/orders/recent/{productId:int}/{quantity:int}/replay", ReplayOrderAsync);
+    }
+
+    private static async Task<IResult> ReplayOrderAsync(int productId, int quantity,
+        [FromServices] OrderStatusStore orders, [FromServices] IConnection connection, CancellationToken ct)
+    {
+        var order = await orders.FindLatestAsync(productId, quantity, ct);
+        if (order is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (order.Status != "processed")
+        {
+            return Results.Conflict();
+        }
+
+        var options = new CreateChannelOptions(
+            publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true);
+        await using var channel = await connection.CreateChannelAsync(options, ct);
+        await channel.BasicPublishAsync(exchange: "", routingKey: "order-placed", mandatory: true,
+            basicProperties: new BasicProperties { ContentType = "application/json", Persistent = true },
+            body: JsonSerializer.SerializeToUtf8Bytes(new { orderId = order.OrderId, productId, quantity }),
+            cancellationToken: ct);
+        return Results.Accepted();
     }
 
     private sealed record PriceChange(decimal Price);

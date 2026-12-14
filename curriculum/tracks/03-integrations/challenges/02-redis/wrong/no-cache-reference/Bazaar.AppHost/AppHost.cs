@@ -16,6 +16,15 @@ var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
         context.EnvironmentVariables["ConnectionStrings__cache"] = new ConnectionStringReference(cache.Resource, optional: false))
     .WaitFor(cache);
 
+if (builder.ExecutionContext.IsRunMode)
+{
+    var seed = builder.AddDotnetProject("catalog-seed", "../Bazaar.CatalogSeed/Bazaar.CatalogSeed.csproj")
+        .WithReference(catalogdb)
+        .WaitFor(catalogdb);
+    api.WithEnvironment("Catalog__SeedExternally", "true")
+        .WaitForCompletion(seed);
+}
+
 builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
     .WithExternalHttpEndpoints()
     .WithHttpHealthCheck("/health")

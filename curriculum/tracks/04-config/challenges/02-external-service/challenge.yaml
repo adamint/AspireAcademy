@@ -5,6 +5,7 @@ xp: 150
 summary: Give Bazaar a shipping-quote client that resolves a partner URL through Aspire service discovery.
 lesson: 02-external-service
 mode: run
+principles: [config-drift, timeouts]
 task: |
   1. Model `shipping` as an external service. Read the AppHost setting `Parameters:shipping-url`; default to `https://shipping.example/v1/`. Reference it from `api` without waiting for it.
   2. Register an HTTP client named `shipping` in Bazaar.Api. Use the logical service name and request `quote.json` without repeating `/v1/`.
@@ -12,8 +13,9 @@ task: |
   4. Give the call a 2-second total budget, including any retries. Return a generic 502 titled `Shipping quote unavailable.` for an upstream HTTP error, timeout or invalid quote. Don't turn caller cancellation into a 502.
 hints:
   - The partner is already running somewhere else. Bazaar needs its address in the API, not a process to start or a service to wait for.
-  - Try `https+http://shipping/` as the client base address. Let discovery add the configured path; make the DTO's amount nullable so a missing amount isn't zero.
-  - Set `HttpClient.Timeout` on the named client and treat `OperationCanceledException` as a timeout only if the request token wasn't canceled.
+  - Read the URL in Bazaar.AppHost. Keep client registration and response validation in Bazaar.Api, which already gets discovery from ServiceDefaults.
+  - Use `AddExternalService` in the AppHost and reference it from the API resource. Give the named client a total `HttpClient.Timeout`.
+  - 'Use `https+http://shipping/` as the base address and `quote.json` as the request path. Use a nullable amount and catch `OperationCanceledException` only when `!ct.IsCancellationRequested`.'
 docs:
   - title: External service API
     url: https://aspire.dev/reference/api/csharp/aspire.hosting/externalservicebuilderextensions/methods/#addexternalservice

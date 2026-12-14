@@ -20,7 +20,9 @@ sealed class OrderWorker(IConnection connection, NpgsqlDataSource dataSource, IL
             var order = JsonSerializer.Deserialize<OrderPlaced>(delivery.Body.Span, JsonOptions)
                 ?? throw new InvalidOperationException("Missing order payload.");
             await using var command = dataSource.CreateCommand("""
-                UPDATE order_status SET processed = true
+                UPDATE order_status SET processed = true,
+                    delivery_count = delivery_count + 1,
+                    fulfillment_count = fulfillment_count + 1
                 WHERE order_id = $1 AND product_id = $2 AND quantity = $3
                 """);
             command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = order.OrderId });

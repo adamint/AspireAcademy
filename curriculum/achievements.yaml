@@ -1,111 +1,105 @@
-# Achievements are awarded by the API from recorded lesson completions and grader results.
-# type: lessons | challenges | quizzes | track | streak | xp. "count" is the threshold; "track" names a track id.
+# The API awards milestones from recorded lesson completions and passing checks.
+# lessons/challenges use count; track/challenge use the corresponding catalog id.
 achievements:
   - id: first-lesson
-    title: First steps
+    title: First lesson
     description: Finish your first lesson.
     icon: "👣"
     type: lessons
     count: 1
   - id: first-check
-    title: It builds, it passes
-    description: Pass your first challenge.
+    title: First passing check
+    description: Pass your first challenge with every grader check green.
     icon: "✅"
     type: challenges
     count: 1
-  - id: five-challenges
-    title: Getting the hang of it
-    description: Pass five challenges.
-    icon: "🧩"
-    type: challenges
-    count: 5
   - id: track-basics
-    title: Aspireified
-    description: Finish the Add Aspire to an existing app track.
+    title: One app model
+    description: Run Bazaar from an AppHost with service discovery, shared defaults, and parameters.
     icon: "🚀"
     type: track
     track: basics
+  - id: first-diagnosis
+    title: First diagnosis
+    description: Find and fix a broken resource dependency.
+    icon: "🔎"
+    type: challenge
+    challenge: find-the-bug
+  - id: track-operate
+    title: Diagnose a running app
+    description: Inspect Bazaar's resources and use runtime evidence to fix what's broken.
+    icon: "🧭"
+    type: track
+    track: operate
   - id: track-integrations
-    title: Stateful
-    description: Finish the Databases, caches and messaging track.
+    title: Coordinate stateful services
+    description: Wire up Postgres, Redis, and RabbitMQ and keep Bazaar working across restarts.
     icon: "🗄️"
     type: track
     track: integrations
   - id: track-config
-    title: Configured
-    description: Finish the Endpoints, configuration and secrets track.
+    title: Configure without hardcoding
+    description: Wire endpoints and external services without baking credentials into the app.
     icon: "🔧"
     type: track
     track: config
+  - id: track-resilience
+    title: Contain partial failures
+    description: Keep a slow or flaky dependency from taking down the rest of Bazaar.
+    icon: "🛟"
+    type: track
+    track: resilience
   - id: track-observability
-    title: Trace detective
-    description: Finish the Debug with the dashboard track.
-    icon: "🔎"
+    title: Trace a request
+    description: Follow work across service boundaries and make failures visible in telemetry.
+    icon: "🔭"
     type: track
     track: observability
+  - id: tests-catch-a-mutant
+    title: Tests catch a mutant
+    description: Write API contract tests that fail when the catalog's behavior changes.
+    icon: "🧬"
+    type: challenge
+    challenge: testing-api-contract
   - id: track-testing
-    title: Green build
-    description: Finish the Integration tests track.
+    title: Test the running app
+    description: Start Bazaar in tests and catch changes in behavior across services.
     icon: "🧪"
     type: track
     track: testing
+  - id: track-ai
+    title: Run a testable AI pipeline
+    description: Connect a model endpoint and vector store and test the pipeline without a paid model.
+    icon: "💡"
+    type: track
+    track: ai
   - id: track-polyglot
-    title: Polyglot
-    description: Finish the JavaScript, Python and TypeScript AppHosts track.
+    title: Run JavaScript and Python
+    description: Orchestrate a Vite front end and a Python service from the C# AppHost.
     icon: "🌐"
     type: track
     track: polyglot
+  - id: deployed-locally
+    title: Deployed locally
+    description: Run a local Aspire deployment and verify the deployed app answers requests.
+    icon: "📍"
+    type: challenge
+    challenge: deploy-fix-broken
   - id: track-deploy
-    title: Shipped it
-    description: Finish the Deploy, and fix a broken deployment track.
+    title: Fix a deployment
+    description: Inspect the Compose output and fix the configuration that breaks deployment.
     icon: "📦"
     type: track
     track: deploy
   - id: track-extending
-    title: Integration author
-    description: Finish the Extend Aspire track.
+    title: Build an integration
+    description: Give a custom resource lifecycle events, health, URLs, and dashboard commands.
     icon: "🛠️"
     type: track
     track: extending
-  - id: first-quiz
-    title: Thought it through
-    description: Pass your first quiz.
-    icon: "💡"
-    type: quizzes
-    count: 1
-  - id: twenty-challenges
-    title: Regular
-    description: Pass twenty challenges.
-    icon: "🏅"
-    type: challenges
-    count: 20
-  - id: streak-3
-    title: Three in a row
-    description: Learn something three days in a row.
-    icon: "🔥"
-    type: streak
-    count: 3
-  - id: streak-7
-    title: A whole week
-    description: Learn something seven days in a row.
-    icon: "📅"
-    type: streak
-    count: 7
-  - id: streak-30
-    title: Habit
-    description: Learn something thirty days in a row.
-    icon: "🗓️"
-    type: streak
-    count: 30
-  - id: xp-1000
-    title: Four digits
-    description: Earn 1,000 XP.
-    icon: "⭐"
-    type: xp
-    count: 1000
-  - id: xp-5000
-    title: Aspire regular
-    description: Earn 5,000 XP.
-    icon: "🌟"
-    type: xp
-    count: 5000
+  - id: track-capstone
+    title: Harden Bazaar
+    description: Diagnose injected failures and pass checks that break the running system.
+    icon: "🛡️"
+    type: track
+    track: capstone

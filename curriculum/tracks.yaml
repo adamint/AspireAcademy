@@ -1,43 +1,64 @@
 # Tracks in learning order. Every track builds on the same Bazaar app.
-# A track's app/ folder is where it starts. Track 2 starts where track 1 ends, and tracks 3-8 start where track 2 ends.
+# A track's app/ folder is where it starts: basics starts from plain Bazaar, operate from the end of basics,
+# integrations from the end of operate, and tracks 4-11 from the end of integrations. The capstone has its own starter.
 tracks:
   - id: basics
     order: 1
     title: Add Aspire to an existing app
-    summary: Take Bazaar, a plain two-service .NET app, and turn it into an Aspire app with an AppHost, ServiceDefaults, service discovery and parameters.
+    summary: Turn Bazaar, a plain two-service .NET app, into an Aspire app, and learn what the app model actually is.
     folder: 01-basics
-  - id: integrations
+  - id: operate
     order: 2
-    title: Databases, caches and messaging
-    summary: Give Bazaar a Postgres catalog, a Redis cache and a RabbitMQ queue, and keep the data around between runs.
-    folder: 02-integrations
-  - id: config
+    title: Operate and debug
+    summary: Run, inspect and fix Bazaar from the dashboard, the Aspire CLI and a coding agent connected to Aspire's MCP server.
+    folder: 02-operate
+  - id: integrations
     order: 3
-    title: Endpoints, configuration and secrets
-    summary: Control ports and endpoints, connect to services Aspire doesn't run, and keep secrets out of your repo.
-    folder: 03-config
-  - id: observability
+    title: Databases, caches and messaging
+    summary: Give Bazaar Postgres, Redis and RabbitMQ, and deal with readiness, stale caches and at-least-once delivery.
+    folder: 03-integrations
+  - id: config
     order: 4
-    title: Debug with the dashboard
-    summary: Use logs, traces and metrics to find real bugs in Bazaar, and add your own telemetry and dashboard commands.
-    folder: 04-observability
-  - id: testing
+    title: Configuration, secrets and environments
+    summary: Control endpoints, connect to services Aspire doesn't run, keep secrets out of the repo, and stop config drifting between environments.
+    folder: 04-config
+  - id: resilience
     order: 5
-    title: Integration tests
-    summary: Write tests that start the whole app with Aspire.Hosting.Testing and check it from the outside.
-    folder: 05-testing
-  - id: polyglot
+    title: Partial failure
+    summary: Make Bazaar survive a slow, flaky supplier with timeouts, retries with jitter, circuit breakers, idempotency and backpressure.
+    folder: 05-resilience
+  - id: observability
     order: 6
-    title: JavaScript, Python and TypeScript AppHosts
-    summary: Add a Vite front end and a Python service to Bazaar, and see the same AppHost written in TypeScript.
-    folder: 06-polyglot
-  - id: deploy
+    title: Observability
+    summary: Follow one request across services, fix broken trace propagation, and add the telemetry you need to debug in production.
+    folder: 06-observability
+  - id: testing
     order: 7
-    title: Deploy, and fix a broken deployment
-    summary: Get Bazaar ready for aspire deploy, model what changes in production, and fix the mistakes that break deployments.
-    folder: 07-deploy
-  - id: extending
+    title: Integration tests
+    summary: Start the whole app in tests with DistributedApplicationTestingBuilder, and write tests that catch real regressions.
+    folder: 07-testing
+  - id: ai
     order: 8
+    title: Build AI apps
+    summary: Wire model endpoints, a vector store and a RAG pipeline across services, and make model calls observable, resilient and testable.
+    folder: 08-ai
+  - id: polyglot
+    order: 9
+    title: JavaScript and Python services (C# AppHost)
+    summary: Add a Vite front end and a Python service to Bazaar from the C# AppHost, and read what a TypeScript AppHost looks like.
+    folder: 09-polyglot
+  - id: deploy
+    order: 10
+    title: Publish, deploy, and fix a deployment
+    summary: See what changes between run and publish, deploy Bazaar locally with aspire deploy, and fix the mistakes that break deployments.
+    folder: 10-deploy
+  - id: extending
+    order: 11
     title: Extend Aspire
-    summary: Write your own resource, integration and dashboard commands, the way the built-in integrations do.
-    folder: 08-extending
+    summary: Build your own resource and integration end to end, with lifecycle events, health and dashboard commands.
+    folder: 11-extending
+  - id: capstone
+    order: 12
+    title: "Capstone: harden Bazaar under failure"
+    summary: A multi-service Bazaar with injected faults. Diagnose them, harden it, and pass checks that break things on purpose.
+    folder: 12-capstone

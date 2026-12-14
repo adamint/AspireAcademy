@@ -1,0 +1,44 @@
+id: ai-model-wiring
+title: Attach a model
+order: 1
+xp: 125
+summary: Give Bazaar a replaceable OpenAI-compatible endpoint, not a provider URL in its source.
+lesson: 01-model-wiring
+principles: [backing-services]
+task: |
+  Wire the supplied Bazaar.FakeModel project as `fake-model` with an allocated HTTP endpoint and a `/health` probe.
+  Model the fixture credential as secret parameter `model-key` and pass it to the fixture as `FixtureKey`. Use `local-fixture`
+  in Development (it's a dummy credential, not an API key). The grader overrides it.
+
+  Give `api` a connection named `chat` with endpoint `/v1` on the fake, the injected key, and model `bazaar-chat`.
+  Wait for the fake's readiness. In the API, use Aspire.OpenAI and `IChatClient` to handle `POST /assistant/echo`:
+  given `{"text":"walnut"}`, return `{"answer":"Echo: walnut"}` from the provider response.
+hints:
+  - The API shouldn't know which process owns the endpoint or where its key came from.
+  - In the AppHost use an endpoint reference from `fake-model`. In Bazaar.Api register the model by connection name.
+  - Use `AddConnectionString` with `ReferenceExpression.Create`, then `AddOpenAIClient("chat").AddChatClient()` in the API.
+  - 'The connection expression needs three properties: `Endpoint={...}/v1;Key={...};Model=bazaar-chat`.'
+parameters:
+  model-key: grader-fixture-override
+checks:
+  - { id: fixture-project, name: Runs the supplied model, type: resource, resource: fake-model, kind: project, project: Bazaar.FakeModel/Bazaar.FakeModel.csproj }
+  - { id: fixture-ready, name: API waits for the fake, type: waitsFor, from: api, to: fake-model }
+  - { id: secret-key, name: Model key is secret, type: parameter, resource: model-key, secret: true }
+  - { id: chat-reference, name: API references the chat connection, type: reference, from: api, to: chat }
+  - id: echo
+    name: Model responds using the injected connection and key
+    type: http
+    resource: api
+    method: POST
+    path: /assistant/echo
+    body: '{"text":"walnut"}'
+    json: { /answer: 'Echo: walnut' }
+  - id: reached-model
+    name: The fixture actually saw the prompt
+    type: http
+    resource: fake-model
+    path: /faults/stats
+    json: { /chatCalls: "1", /attempts/0/prompt: walnut }
+wrongFails:
+  visible-key: [secret-key]
+  hardcoded-client-key: [echo, reached-model]

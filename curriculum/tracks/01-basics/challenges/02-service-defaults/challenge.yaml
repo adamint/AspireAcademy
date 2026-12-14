@@ -4,14 +4,16 @@ order: 2
 xp: 150
 summary: Give both services readiness endpoints and point the AppHost at them.
 lesson: 03-service-defaults
+principles: [health-vs-readiness]
 task: |
-  Add `Bazaar.ServiceDefaults` to the solution and reference it from `Bazaar.Api` and `Bazaar.Web`. Call `AddServiceDefaults()` and `MapDefaultEndpoints()` in both apps. Configure the AppHost to probe `/health` on `api` and `web`.
+  Both services must share `Bazaar.ServiceDefaults` and expose its health endpoints in Development. Configure the AppHost to probe `/health` on each service.
 
-  With `?simulate-not-ready=1`, the API's `/health` should return 503, but `/alive` should still return 200.
+  A healthy API must pass the readiness probe. With `?simulate-not-ready=1`, its `/health` must return 503 and its `/alive` must still return 200.
 hints:
   - "Check which health checks should run on each route. The starter's catalog check is not tagged `live`."
-  - "`dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults` gives you `AddServiceDefaults()` and `MapDefaultEndpoints()`; call both in each app."
-  - "Chain `.WithHttpHealthCheck(\"/health\")` onto `api` and `web` in `AppHost.cs`."
+  - "The services' `Program.cs` files register checks and map routes. The AppHost is a client of those routes."
+  - "`dotnet new aspire-servicedefaults -n Bazaar.ServiceDefaults` gives you `AddServiceDefaults` and `MapDefaultEndpoints`. Add the project to the solution and reference it from both services."
+  - "Call `builder.AddServiceDefaults()` before building each service, then `app.MapDefaultEndpoints()`. Use `.WithHttpHealthCheck(\"/health\")` on the AppHost registrations."
 docs:
   - title: Service defaults
     url: https://aspire.dev/get-started/csharp-service-defaults/
@@ -19,14 +21,16 @@ docs:
     url: https://aspire.dev/fundamentals/health-checks/
 checks:
   - id: api-health-check
-    name: The AppHost probes api
+    name: The AppHost probes api readiness at /health
     type: healthCheck
     resource: api
+    path: /health
     hint: Check the probe registration on api in AppHost.cs, not the route registration in Bazaar.Api.
   - id: web-health-check
-    name: The AppHost probes web
+    name: The AppHost probes web readiness at /health
     type: healthCheck
     resource: web
+    path: /health
     hint: Check the probe registration on web in AppHost.cs, not the route registration in Bazaar.Web.
   - id: api-health-endpoint
     name: API readiness fails when the catalog is not ready
@@ -48,6 +52,7 @@ checks:
     path: /health
     hint: Check the endpoint mapping in Bazaar.Web. A working AppHost probe doesn't guarantee /health exists.
 wrongFails:
+  liveness-probe: [api-health-check]
   no-health-check: [api-health-check, web-health-check]
   static-health: [api-health-endpoint]
-  web-ping-probe: [web-health-endpoint]
+  web-ping-probe: [web-health-check]

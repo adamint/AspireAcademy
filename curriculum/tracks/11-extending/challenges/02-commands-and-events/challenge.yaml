@@ -6,23 +6,26 @@ summary: Give the local inbox a reset command and log its assigned URL when Aspi
 lesson: 02-commands-and-events
 mode: run
 task: |
-  In `AddMailPit`, set `MP_MAX_MESSAGES` to `50`. Register `clear-inbox` on `mail` with display name `Clear inbox` and a confirmation prompt. It must send `DELETE /api/v1/messages` to the allocated `http` endpoint and report an HTTP error as command failure.
+  The dashboard needs a way to clear a seeded inbox without clearing it every time Mailpit starts.
 
-  Log the allocated HTTP URL on the `mail` resource when its endpoints are allocated. The allocation handler should only log; the destructive request belongs in the command.
+  - When endpoints are allocated, the `mail` resource log includes its assigned HTTP URL. That event performs no network request.
+  - `clear-inbox` appears on `mail` as `Clear inbox` and asks for confirmation. Invoking it clears the inbox using Mailpit's HTTP API. A rejected request fails the command.
+  - The inbox retains at most 50 messages.
 
-  Leave `Bazaar.CapstoneChecks` unchanged. The checks allocate a fake address and exercise the registered callback without starting containers or touching an inbox.
+  Change `AddMailPit`, not the preview fixture. Leave `Bazaar.CapstoneChecks` unchanged.
 hints:
-  - "Separate the action an operator requests from the work that can run as soon as the URL exists."
-  - "`WithHttpCommand` defaults to POST. Use `HttpCommandOptions` to change the method and request confirmation."
-  - "Subscribe with `OnResourceEndpointsAllocated`. Use `evt.Services.GetRequiredService<ResourceLoggerService>().GetLogger(resource)` and read the HTTP endpoint there."
+  - "Finding an address is a lifecycle concern; deleting messages is an operator action."
+  - "Attach both to the `mail` builder in `AddMailPit`, using the web listener, not SMTP."
+  - "Use `OnResourceEndpointsAllocated`, `WithHttpCommand` and Mailpit's `MP_MAX_MESSAGES` setting."
+  - "Set `HttpCommandOptions.Method = HttpMethod.Delete` for `/api/v1/messages`, and set `ConfirmationMessage`. Use `evt.Services.GetRequiredService<ResourceLoggerService>().GetLogger(resource)` for the allocation log."
 docs:
   - title: Custom HTTP commands
     url: https://aspire.dev/fundamentals/http-commands/
   - title: AppHost eventing
     url: https://aspire.dev/app-host/eventing/
 wrongFails:
-  no-dashboard-command: [clear-inbox-command, inbox-lifecycle]
-  posts-instead-of-deletes: [inbox-lifecycle]
+  no-dashboard-command: [clear-inbox-command, inbox-lifecycle, clear-inbox, inbox-empty]
+  posts-instead-of-deletes: [inbox-lifecycle, clear-inbox, inbox-empty]
 checks:
   - id: clear-inbox-command
     name: mail has a clear-inbox command
@@ -43,3 +46,46 @@ checks:
     path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
     minTests: 4
     hint: Check the registered command's options and which resource logs the allocated address.
+  - id: mail-serving
+    name: Mailpit can accept preview traffic
+    type: http
+    resource: mail
+    endpoint: http
+    path: /readyz
+    within: 10
+    hint: Check that the Mailpit readiness URL responds before testing inbox operations.
+  - id: seed-inbox
+    name: A preview was sent before clearing the inbox
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email
+    method: POST
+    status: 202
+    within: 5
+    hint: Check the SMTP connection from the first challenge before debugging the command.
+  - id: inbox-seeded
+    name: The preview reaches the inbox before the command runs
+    type: http
+    resource: mail
+    endpoint: http
+    path: /api/v1/messages
+    within: 5
+    json:
+      "/messages/0/Subject": Bazaar order preview
+    hint: Check that the selected inbox received a message before asking the command to clear it.
+  - id: clear-inbox
+    name: The registered clear-inbox command succeeds
+    type: invoke
+    resource: mail
+    command: clear-inbox
+    hint: Check the method, path and named endpoint passed to the command.
+  - id: inbox-empty
+    name: Mailpit reports no messages after the command
+    type: http
+    resource: mail
+    endpoint: http
+    path: /api/v1/messages
+    json:
+      "/total": "0"
+    hint: A success result isn't enough. Check that the callback deletes messages from the same inbox the API writes to.

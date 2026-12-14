@@ -1,36 +1,33 @@
 ---
 title: Test the Bazaar storefront
 order: 1
+xp: 150
 challenge: testing-first-test
 ---
 
-Write a test that fails if the home page loads but `Walnut desk organizer` is missing. That row goes from PostgreSQL through the API to the storefront; the test should exercise that whole path.
+Make the storefront test fail when the page loads without its seeded product. A 200 only proves that the handler returned a response; reading the product on the page exercises the path from PostgreSQL through the API.
 
-In your Bazaar workspace, run `aspire-academy start testing-first-test`. The supplied `Bazaar.Tests` project uses xUnit v2 and references the AppHost. Run Docker for the real backing services, not a separate copy of Bazaar.
+## Control the starting state
 
-## Keep development data out of the test
+**Deterministic tests** control the inputs that would vary between runs. Keep real PostgreSQL, but start with a fresh catalog. Otherwise the same test can pass on a clean machine and fail on yours because you changed a price or deleted a product yesterday.
 
-The Integrations snapshot mounts a named PostgreSQL volume. Keep that for normal runs. Put only `WithDataVolume()` behind `builder.Configuration.GetValue("Bazaar:PersistCatalog", true)`, so the test can use a session-scoped database without that volume. The test still needs `postgres` and `catalogdb`.
+<div class="predict">
 
-## Start once, then wait for `web`
+**Predict:** The test gets a new PostgreSQL container but mounts yesterday's named catalog volume. Which data does the test read?
 
-Expose the AppHost's entry point by adding `public partial class Program { }` at the end of `AppHost.cs`. In `BazaarFixture.StartAsync`, accept extra AppHost arguments and put the catalog opt-out last:
+<details><summary>Check your answer</summary>
 
-```csharp
-var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Program>(
-    [.. args, "--Bazaar:PersistCatalog=false"], cancellationToken);
-appHost.Resources.Remove(appHost.Resources.Single(resource => resource.Name == "worker"));
-var app = await appHost.BuildAsync(cancellationToken);
-await app.StartAsync(cancellationToken);
-await app.ResourceNotifications.WaitForResourceHealthyAsync("web", cancellationToken);
-```
+The existing catalog. Replacing the container doesn't replace the named volume, and Bazaar doesn't reseed a nonempty catalog.
 
-The catalog doesn't depend on the order worker. Remove it from the test builder, not the AppHost, so normal runs still start it.
+</details>
+</div>
 
-`StartAsync` on the app starts orchestration; it doesn't mean `web` can serve requests yet. Give startup and the readiness wait a deadline. To guard against a stale volume, inspect the `postgres` annotations on the test builder and fail before starting if you find a named mount or persistent lifetime.
+## Start the app once
 
-Use `IAsyncLifetime` to call the helper in `InitializeAsync` and dispose the app in `DisposeAsync`. Dispose the built app on startup failure too. `IClassFixture<BazaarFixture>` shares that instance within `BazaarTests`, not across every class. Use `app.CreateHttpClient("web")` to get the endpoint allocated for this run rather than copying a development port.
+[`DistributedApplicationTestingBuilder`](https://aspire.dev/testing/manage-app-host/) gives the fixture the app model before startup. That's where you can inspect the database's mounts before anything writes to them and omit a resource the test never calls. Leave the normal AppHost topology alone.
+
+Starting the AppHost doesn't mean the storefront is ready. Bound the readiness wait and get the client by resource name so the test uses this run's allocated endpoint, not a port copied from `launchSettings.json`. Dispose the app even if the wait fails; otherwise a failed test can leave the next run to contend with it.
 
 ## Try it
 
-Run `aspire-academy check`. It runs your tests against Bazaar, then against a copy that still returns 200 but leaves the product off the page. Does your assertion tell those two responses apart?
+Run `aspire-academy check`. If both Bazaar and the copy with a missing product pass, look at what your assertion actually reads.

@@ -1,0 +1,65 @@
+id: resilience-deadline
+title: Give the catalog a deadline
+order: 1
+xp: 125
+summary: Keep the catalog useful when the supplier takes longer than the caller can wait.
+lesson: 01-deadline
+principles: [partial-failure, timeouts]
+mode: run
+task: |
+  `/catalog/live` gets product 2 from Postgres and supplements it with live supplier stock. With the supplier healthy, return the product and actual stock. With a supplier taking three seconds, respond within 1.8 seconds: keep the product and its price, set `supplier` to `unavailable`, and report `available` as `null`, not zero. Make at most one supplier attempt on this path and recover live data when the fault clears.
+
+  Edit `Bazaar.Api/SupplierDeadline.cs`. Keep service discovery and the supplied degradation behavior. Don't change the supplier fixture or stop calling it.
+hints:
+  - "The product and the stock answer don't have to share a failure policy. Give the remote work less time than the caller can wait."
+  - "Follow the `supplier-deadline` named client into `Bazaar.Api/SupplierDeadline.cs`. ServiceDefaults has already registered a pipeline."
+  - "Remove that client's inherited resilience handlers before adding a replacement. Look at `AttemptTimeout`, `TotalRequestTimeout`, and `Retry.DisableFor`."
+  - "Try an 850ms attempt and a 1.2s total timeout, with retry disabled for GET. Leave the live request and existing fallback in place."
+docs:
+  - title: C# Service Defaults
+    url: https://aspire.dev/fundamentals/c-service-defaults/
+checks:
+  - id: live-catalog
+    name: Healthy stock augments the local product
+    type: http
+    resource: api
+    path: /catalog/live
+    json: {"/productId": "2", "/supplier": live, "/available": "12"}
+  - id: delay-supplier
+    name: Supplier delays stock by three seconds
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"slow","delayMs":3000}'
+    status: 204
+  - id: bounded-degradation
+    name: Slow stock does not hide the product or look sold out
+    type: http
+    resource: api
+    path: /catalog/live
+    maxSeconds: 1.8
+    json: {"/productId": "2", "/price": "48.5", "/supplier": unavailable, "/available": "null"}
+  - id: single-stock-attempt
+    name: Degradation still made one real attempt
+    type: http
+    resource: supplier
+    path: /faults/stats
+    json: {"/requestCount": "1"}
+  - id: clear-delay
+    name: Supplier is responsive again
+    type: http
+    resource: supplier
+    method: POST
+    path: /faults
+    body: '{"mode":"none"}'
+    status: 204
+  - id: live-after-delay
+    name: Catalog goes back to live stock without restarting
+    type: http
+    resource: api
+    path: /catalog/live
+    json: {"/supplier": live, "/available": "12"}
+wrongFails:
+  no-timeout: [bounded-degradation]
+  deadline-retries: [single-stock-attempt]

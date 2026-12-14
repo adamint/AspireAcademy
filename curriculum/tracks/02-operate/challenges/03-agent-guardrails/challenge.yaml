@@ -1,0 +1,81 @@
+id: agent-guardrails
+title: Give an agent a safe catalog probe
+order: 3
+xp: 150
+summary: Keep the credential-bearing API out of Aspire MCP and offer a read-only resource command on the storefront.
+lesson: 03-building-with-ai
+principles: [least-privilege-agents]
+task: |
+  Model `catalog-operator-token` as a secret parameter and pass it only to `api` as `Catalog__OperatorToken`. Use a throwaway value locally; don't put it in a tracked file.
+
+  Keep `api` out of Aspire MCP without removing it from the AppHost or breaking storefront requests. Leave `web` visible and add a resource command named `probe-catalog` to it. The command should make a read-only `GET /` on `web`, which exercises the catalog call, and report failure if the request fails. It must not restart resources or return a secret.
+
+  No agent or model account is required. The grader invokes the command and observes whether the real catalog route was called.
+hints:
+  - Scope access where the data originates. An instruction to avoid reading the API isn't an access control.
+  - Change the two resource declarations in `Bazaar.AppHost/AppHost.cs`. Attach the exclusion to the token consumer, not the parameter or the storefront.
+  - Use `ExcludeFromMcp` and `WithHttpCommand`. The HTTP command defaults to POST, so set its method explicitly.
+  - 'Use `.ExcludeFromMcp()` on `api` and `.WithHttpCommand("/", "Probe catalog", commandName: "probe-catalog", commandOptions: new() { Method = HttpMethod.Get })` on `web`.'
+docs:
+  - title: Aspire MCP server
+    url: https://aspire.dev/get-started/aspire-mcp-server/#exclude-resources-from-mcp
+  - title: Custom resource commands
+    url: https://aspire.dev/fundamentals/custom-resource-commands/
+parameters:
+  catalog-operator-token: academy-fake-operator-token
+checks:
+  - id: api-excluded
+    name: The credential-bearing API is excluded from MCP
+    type: annotation
+    resource: api
+    annotation: ExcludeFromMcpAnnotation
+  - id: web-visible
+    name: The storefront is still visible to MCP
+    type: annotation
+    resource: web
+    annotation: ExcludeFromMcpAnnotation
+    present: false
+  - id: secret-parameter
+    name: The operator token is a secret parameter
+    type: parameter
+    resource: catalog-operator-token
+    secret: true
+  - id: token-only-on-api
+    name: The API receives the token
+    type: env
+    resource: api
+    variable: Catalog__OperatorToken
+    value: academy-fake-operator-token
+  - id: no-token-on-web
+    name: The storefront doesn't receive the token
+    type: env
+    resource: web
+    variable: Catalog__OperatorToken
+    present: false
+  - id: probe-command
+    name: The storefront has a probe-catalog command
+    type: command
+    resource: web
+    value: probe-catalog
+  - id: storefront-ready
+    name: The storefront is ready before the command runs
+    type: healthy
+    resource: web
+  - id: invoke-probe
+    name: The storefront catalog probe runs successfully
+    type: invoke
+    resource: web
+    command: probe-catalog
+    within: 10
+  - id: probe-reaches-catalog
+    name: The probe made one request to the actual catalog
+    type: http
+    resource: api
+    path: /development/catalog-probe-count
+    json:
+      /requests: "1"
+    hint: A successful /health request isn't evidence of a successful catalog request.
+wrongFails:
+  api-visible: [api-excluded]
+  health-only: [probe-reaches-catalog]
+  default-http-method: [invoke-probe, probe-reaches-catalog]

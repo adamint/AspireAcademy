@@ -1,19 +1,25 @@
 ---
 title: Give Bazaar predictable endpoints
 order: 1
+xp: 20
 challenge: config-endpoints
 ---
 
-Pin the API address local scripts call, but leave the API's listening port alone. The active launch profile already supplies `http`; edit that binding rather than defining another one.
+Pin the existing API address so a local script can call it across restarts. For a proxied endpoint, `Port` is for the caller; `TargetPort` is for the process. Reserving a predictable front door doesn't require pinning the process's listening port.
 
-```csharp
-.WithEndpoint("http", endpoint => endpoint.Port = 5310, createIfNotExists: false)
-```
+The API launch profile already supplies the HTTP listener. A guarded update to a misspelled endpoint name leaves the model unchanged; check the modeled name before assuming the update took effect.
 
-For this proxied binding, `Port` is where the Aspire proxy accepts requests. `TargetPort` is where the proxy sends them. `createIfNotExists: false` leaves the model unchanged if the name doesn't match.
+An endpoint's name, whether references advertise it, and whether a deployment publishes it are separate. A second listener on the same process can still serve the same routes. Don't use a name like `diagnostics` as an access control.
 
-Add `diagnostics` as a second HTTP binding on the same API. Mark it `ExcludeReferenceEndpoint` so `WithReference(api)` doesn't advertise `diagnostics` to `web`. Both bindings still serve `/products/5`; the name doesn't protect a route or make it admin-only.
+<div class="predict">
 
-Add HTTPS to the active web launch profile. `WithExternalHttpEndpoints()` marks existing bindings; it doesn't create one. Leave that setting on `web`, not `api`. See [inner-loop networking](https://aspire.dev/fundamentals/networking-overview/).
+**Predict:** A caller in the Compose network connects to the API service hostname on `5310`, the local proxy port. What port should it use instead?
 
-Run `aspire-academy start config-endpoints` and `cd` into the folder it prints. Keep that workspace for the rest of this track. Make the changes and run `aspire-academy check`. What does the check catch if the default reference still advertises `diagnostics`?
+<details><summary>Check your answer</summary>
+
+Use the port the process listens on inside the container. Neither the local Aspire proxy nor a published Compose host port is on that path.
+
+</details>
+</div>
+
+Use the [networking reference](https://aspire.dev/fundamentals/networking-overview/) to check which settings declare a listener and which only describe it. Run `aspire-academy check`; keep this workspace for the next lab.

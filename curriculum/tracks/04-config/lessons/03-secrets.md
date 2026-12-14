@@ -1,17 +1,29 @@
 ---
 title: Pass an API key without committing it
 order: 3
+xp: 20
 challenge: config-secrets
 ---
 
-Give only `api` the payments key. `secret: true` marks the parameter as sensitive; it doesn't restrict who gets it or stop a process from logging it. Mark it `AsOptional()` so a missing key doesn't keep the catalog offline locally. Aspire 17.0.1's manifest publisher doesn't support optional inputs.
+Declare the input in the AppHost, but keep the value out of the repo. Only `api` needs to see it; a process that never receives the key can't leak it in a settings dump. Dashboard masking, process access, and application logging are separate controls.
 
-Make `/payments/configured` Development-only and return a presence check, never the value. If you need a fake key for a manual run, set it on the AppHost, not on the API:
+<div class="predict">
+
+**Predict:** The dashboard masks the key. Does that also hide it from the worker or from the API's startup logs?
+
+<details><summary>Check your answer</summary>
+
+No. The worker receives it if you wire it there, and an API that logs the key still writes it to its logs. Mark it sensitive, inject it only where needed, and don't log values.
+
+</details>
+</div>
+
+For a manual run, set a fake value on the AppHost. Omitting the value from the command prompts for it, so it doesn't go in shell history:
 
 ```bash
 aspire secret set Parameters:payments-key --apphost Bazaar.AppHost/Bazaar.AppHost.csproj
 ```
 
-Enter a fake value when prompted. Local user secrets aren't encrypted. See [external parameters](https://aspire.dev/fundamentals/external-parameters/) and [`aspire secret set`](https://aspire.dev/reference/cli/commands/aspire-secret-set/).
+Local [user secrets](https://aspire.dev/reference/cli/commands/aspire-secret-set/) are not encrypted; use your deployment's secret store outside local development. This key is optional because the catalog can start without payments. The [reporting lab](/tracks/config/04-connection-string/) deals with optional inputs and runtime failure separately.
 
-Run `aspire-academy start config-secrets` in the same workspace. When ready, run `aspire-academy check`; it tests the status with a fake key and again with a blank one.
+Run `aspire-academy check`; it tests the exact response with a populated key and again with whitespace.

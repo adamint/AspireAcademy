@@ -1,0 +1,41 @@
+id: ai-genai-telemetry
+title: Account for model work
+order: 3
+xp: 125
+summary: Find the model span with its input and output usage without exporting the prompt.
+lesson: 03-genai-telemetry
+principles: []
+task: |
+  Instrument the API's `IChatClient` with Microsoft.Extensions.AI OpenTelemetry middleware.
+  Subscribe the API's trace and metric providers to the middleware's source/meter (`Bazaar.Model`).
+  Keep the Aspire.OpenAI built-in chat telemetry disabled for this lab, so each call emits one model span.
+  Leave sensitive data off. Send `Brass desk lamp` to `/assistant/products` and find the chat operation,
+  the requested/returned `bazaar-chat` model, and the fixture usage (13 input, 7 output tokens).
+hints:
+  - The HTTP client span sees a network request. It doesn't know the model's token usage.
+  - The registration is in ModelEndpoints.cs. Check both the middleware and what ServiceDefaults subscribes to.
+  - 'Compose `UseOpenTelemetry(sourceName: "...")` on the chat builder. Subscribe through `AddSource` and `AddMeter` with the same name.'
+  - Keep `DisableTracing` and `DisableMetrics` true on the Aspire registration, and leave the middleware's `EnableSensitiveData` false.
+checks:
+  - id: generate-answer
+    name: Produces a grounded response
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"Brass desk lamp"}'
+    json: { /answerText: "Catalog: 4: Brass desk lamp" }
+  - id: chat-usage
+    name: API chat span reports the model and both token counts
+    type: trace
+    resource: api
+    span: chat bazaar-chat
+    attributes:
+      gen_ai.operation.name: chat
+      gen_ai.request.model: bazaar-chat
+      gen_ai.response.model: bazaar-chat
+      gen_ai.usage.input_tokens: "13"
+      gen_ai.usage.output_tokens: "7"
+    within: 12
+wrongFails:
+  middleware-without-source: [chat-usage]

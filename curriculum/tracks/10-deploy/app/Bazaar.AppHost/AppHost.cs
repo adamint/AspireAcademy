@@ -22,7 +22,8 @@ builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
     .WithHttpHealthCheck("/health")
     .WithReference(api)
     .WaitFor(api)
-    .WithEnvironment("Store__Name", storeName);
+    .WithEnvironment("Store__Name", storeName)
+    .WithEnvironment("Academy__ReleaseProbe", builder.Configuration["Parameters:release-probe"] ?? "false");
 
 builder.AddDotnetProject("worker", "../Bazaar.Worker/Bazaar.Worker.csproj")
     .WithReference(catalogdb)

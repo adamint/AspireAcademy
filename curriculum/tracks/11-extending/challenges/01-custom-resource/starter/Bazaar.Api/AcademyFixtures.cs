@@ -1,6 +1,6 @@
-using System.Net.Mail;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 static class AcademyFixtures
 {
@@ -35,32 +35,26 @@ static class AcademyFixtures
             int productId, int quantity, [FromServices] OrderStatusStore orders, CancellationToken ct) =>
             await orders.FindLatestAsync(productId, quantity, ct) is { } order ? Results.Ok(order) : Results.NotFound());
 
-        app.MapPost("/dev/preview-order-email", SendOrderPreviewAsync);
-    }
+        app.MapPost("/dev/preview-order-email", async (HttpContext http, CancellationToken ct) =>
+        {
+            var client = http.RequestServices.GetService<MailPreviewClient>();
+            return client is not null && await client.SendAsync(ct)
+                ? (IResult)Results.Accepted()
+                : Results.Problem("The preview could not reach the local SMTP inbox.", statusCode: 503);
+        });
 
-    private static async Task<IResult> SendOrderPreviewAsync(IConfiguration configuration, CancellationToken ct)
-    {
-        if (!Uri.TryCreate(configuration.GetConnectionString("mail"), UriKind.Absolute, out var smtp) ||
-            smtp.Scheme != "smtp" || !smtp.IsLoopback || smtp.Port <= 0)
+        app.MapGet("/dev/preview-order-email/readiness", async (HttpContext http, CancellationToken ct) =>
         {
-            return Results.Problem("The preview needs a local SMTP endpoint in ConnectionStrings:mail.", statusCode: 503);
-        }
-
-        using var client = new SmtpClient(smtp.IdnHost, smtp.Port);
-        using var message = new MailMessage(
-            "orders@bazaar.test", "buyer@bazaar.test", "Bazaar order preview",
-            "Thanks for your order! This message stays in the local preview inbox.");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(4));
-        try
-        {
-            await client.SendMailAsync(message, timeout.Token);
-            return Results.Accepted();
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is SmtpException or OperationCanceledException)
-        {
-            return Results.Problem("The preview could not reach the local SMTP inbox.", statusCode: 503);
-        }
+            var check = http.RequestServices.GetKeyedService<IHealthCheck>(MailPreviewClient.HealthCheckName);
+            var result = check is null
+                ? HealthCheckResult.Unhealthy("The preview health check is not registered.")
+                : await check.CheckHealthAsync(new HealthCheckContext
+                {
+                    Registration = new HealthCheckRegistration(MailPreviewClient.HealthCheckName, check, null, null)
+                }, ct);
+            return Results.Json(new { status = result.Status.ToString() },
+                statusCode: result.Status == HealthStatus.Healthy ? 200 : 503);
+        });
     }
 
     private sealed record PriceChange(decimal Price);

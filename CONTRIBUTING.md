@@ -44,7 +44,7 @@ apphost.cs                      Aspire 17 AppHost: Cosmos DB, the API and the si
 site/                           Astro + Starlight site; lessons come from curriculum/
 AspireAcademy.Tool/             The aspire-academy .NET tool (CLI and MCP server)
 AspireAcademy.Grader.Runner/    Grader code compiled into the learner's check project
-AspireAcademy.Api/              Minimal API: auth, progress, achievements, leaderboards
+AspireAcademy.Api/              Minimal API: auth, progress, milestones
 AspireAcademy.ServiceDefaults/  OpenTelemetry, health checks and resilience
 curriculum/
   tracks.yaml                   Tracks, in order

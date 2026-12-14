@@ -1,17 +1,23 @@
 ---
 title: Fix the request from the browser
 order: 1
+xp: 20
 challenge: polyglot-vite-frontend
 ---
 
-```bash
-aspire-academy start polyglot-vite-frontend
-```
+The storefront loads, but `/api/products` returns 404. Compare that request in **Network** with the route in `Bazaar.Api/Program.cs`. Fix `Bazaar.Storefront/vite.config.ts` without changing the browser URL or the API routes.
 
-The `storefront` page loads, but its catalog doesn't. Compare `fetch('/api/products')` in `Bazaar.Storefront/main.ts` with the route in `Bazaar.Api/Program.cs`. Where is `/api` supposed to come off the path?
+`AddViteApp` passes the allocated target port to the Vite dev script. The discovery address is available to that **server process**, not to the browser. The browser only needs its own origin; changing the proxy target doesn't change the path it forwards.
 
-The browser sends `/api/products` to the Vite origin. The **Vite server** reads Aspire's `services__api__http__0` value and forwards the request. The browser doesn't need that address or a CORS exception. `AddViteApp` already runs `npm run dev` with Aspire's allocated target port.
+<div class="predict">
 
-Fix the forwarding in `Bazaar.Storefront/vite.config.ts`, then run `aspire-academy check`. It changes a product price and reads the catalog through the Vite endpoint. If you have the page open, look in **Network**: the request should stay on the storefront origin.
+**Predict:** The dev proxy works. You build the browser files and serve them from a static host. What handles `/api/products/1`?
 
-The production build doesn't include Vite's dev proxy. If you deploy the built files to a static host, what will handle `/api/products` there?
+<details><summary>Check your answer</summary>
+
+Nothing forwards it unless the production host or gateway has a rule for that path. Dev-prod parity means keeping the public request contract the same even if a different process serves it. Vite's dev proxy isn't exported with the static files; see [JavaScript deployment options](https://aspire.dev/deployment/javascript-apps/).
+
+</details>
+</div>
+
+Run `aspire-academy check`. It changes a price and reads it through both storefront paths. This checks the client-facing route locally, not the production ingress.

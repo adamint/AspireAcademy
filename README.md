@@ -1,16 +1,21 @@
 # Aspire Academy
 
-**Learn Aspire by building with it.** A community project where you add Aspire to a realistic app, Bazaar, and keep evolving it: service defaults, service discovery, parameters, data, deployment and more. Your work is graded on your own machine, and your own AI client can be the tutor.
+**Learn Aspire by building with it.** A community project where you add Aspire to a realistic app, Bazaar, then run it, break it, debug it, test it, add AI features to it and deploy it. Twelve tracks, graded on your own machine, tested with Aspire 17.0.1. Your own AI client can be the tutor.
 
 🎮 **[learnaspire.dev](https://learnaspire.dev)**
 
 - 🧩 **Practical challenges** graded against your real app model, not string matching
 - 🤖 **Bring your own AI**: the `aspire-academy` MCP server gives Copilot, Claude Code, Cursor and others your task, hints and grader results
-- 🏆 **XP, levels, achievements, streaks and leaderboards** when you sign in with GitHub
+- 💥 **Graded under failure**: checks stop resources, slow down a dependency or rate-limit a fake model, then look at what your app does
+- ☁️ **Optional sync** of your progress and skill milestones when you sign in with GitHub
 
 ## Practice on your machine
 
-`aspire-academy` is a .NET tool that hands out challenges, grades them locally and runs an MCP server so your own AI client can tutor you. Every track works on the same sample app, Bazaar.
+`aspire-academy` is a .NET tool that hands out challenges, grades them locally and runs an MCP server so your own AI client can tutor you.
+
+Every track works on Bazaar. Basics, operate and integrations run in order in one folder. Tracks 4-11 each start from a copy of the integrations end state in a sibling folder (`bazaar-config`, `bazaar-ai`, ...), so you can take them in any order and nothing you did is lost. The capstone has its own starter.
+
+You need the .NET 10 SDK and the [Aspire CLI](https://aspire.dev/get-started/install-cli/). From track 3 on you also need a container runtime (Docker or Podman). Polyglot needs Node.js and Python. No track needs a cloud account or a paid model API key.
 
 ```bash
 dotnet tool install -g AspireAcademy.Tool
@@ -23,7 +28,7 @@ aspire-academy check                      # grade it
 aspire-academy hint                       # stuck? one hint at a time
 ```
 
-`check` doesn't look at your code as text. It builds your AppHost, loads it with `Aspire.Hosting.Testing` and checks the real app model: resources, references, endpoints, environment variables, parameters, volumes and commands. Some challenges also start the app and check that it's healthy and serving the right pages, check the publish model instead of the run model, or run your integration tests. The same AppHost always gets the same result.
+`check` prints the workspace, then builds and runs its code as your user. Only check workspaces you trust. Use `check --quick` to check the app model without starting resources or recording a pass.
 
 ### Use your AI client as the tutor
 
@@ -67,13 +72,13 @@ claude mcp add --scope user aspire-academy -- aspire-academy mcp
 }
 ```
 
-Then ask something like "start the basics-add-apphost Aspire Academy challenge in ~/bazaar and give me a hint when I'm stuck". If your client says it can't find `aspire-academy`, put the absolute path from `which aspire-academy` (`where aspire-academy` on Windows) in `command`. Clients don't expand `~`.
+Start with a read-only prompt to check the setup: "Tell me which Aspire Academy folder and challenge you see. Don't edit or run a check." Then work normally. If your client says it can't find `aspire-academy`, put the absolute path from `which aspire-academy` (`(Get-Command aspire-academy).Source` in PowerShell) in `command`. Clients don't expand `~`. Your client uses its own model and credits; the Academy never calls a model.
 
-Progress is saved on your machine. To earn XP and show up on the leaderboard, sign in with GitHub:
+Progress is saved on your machine. To sync it to learnaspire.dev, sign in with GitHub:
 
 ```bash
 aspire-academy login    # prints a code to enter at github.com/login/device
-aspire-academy status   # your level, XP and streak
+aspire-academy status   # your progress and next challenge
 ```
 
 Challenges you passed before signing in sync the next time you run `login` or `check`.
@@ -87,15 +92,15 @@ Challenges live in `curriculum/tracks/<track>/challenges/<id>/`:
 - `solution/` holds only the files this challenge changes. A challenge's starter is the track's `app/` plus every earlier challenge's `starter/` and `solution/`, plus its own `starter/`.
 - `wrong/<name>/` is a deliberately wrong solution layered on top of the solution. It has to build and then fail a real check.
 
-`dotnet run --project AspireAcademy.Tool -- verify` grades every solution and wrong solution. CI runs the same thing through `dotnet test AspireAcademy.Tool.Tests --filter Category=Challenges`. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build at your edits.
+See [maintainer grading commands](CONTRIBUTING.md#maintainer-grading-commands) to check solution and wrong variants.
 
 ## How it's built
 
 | Part | What |
 |------|------|
 | `aspire-academy` tool | .NET tool: challenges, local grader (`Aspire.Hosting.Testing`), MCP server |
-| Site | Astro and Starlight, styled like aspire.dev. Lessons are static; sign-in, progress and leaderboards call the API |
-| API | C# minimal API: GitHub sign-in, progress, achievements and leaderboards |
+| Site | Astro and Starlight, styled like aspire.dev. Lessons are static; sign-in and progress call the API |
+| API | C# minimal API: GitHub sign-in, progress sync and skill milestones |
 | Data | Azure Cosmos DB (free tier), emulator locally |
 | Orchestration | Aspire 17 AppHost (`apphost.cs`) |
 

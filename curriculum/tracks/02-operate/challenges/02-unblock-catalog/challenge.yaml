@@ -1,0 +1,55 @@
+id: unblock-catalog
+title: Unblock catalog startup
+order: 2
+xp: 150
+summary: Find the resource holding up storefront startup and fix its configuration in the AppHost.
+lesson: 02-unblock-catalog
+principles: [health-vs-readiness]
+task: |
+  `api` starts but doesn't become ready, and `web` is waiting. Use the resource status and console logs to identify the missing startup input.
+
+  Fix the AppHost, not the probe or the service. Declare a `catalog-region` parameter with `local` as the development fallback. `api` must use its value, including when a run overrides it. Leave `web` waiting for `api` readiness.
+hints:
+  - Find out which resource is preventing progress before restarting the one marked Waiting.
+  - Read `aspire logs api`. The fixture reports the configuration key it's waiting for.
+  - In `Bazaar.AppHost/AppHost.cs`, inject a configuration-backed parameter on the consuming project. ASP.NET Core maps `__` in environment keys to `:`.
+  - 'Use `builder.AddParameter("catalog-region")`, set `Parameters:catalog-region` to `"local"` in the AppHost settings, and pass the parameter to `.WithEnvironment("Catalog__Region", catalogRegion)` on `api`.'
+docs:
+  - title: aspire describe
+    url: https://aspire.dev/reference/cli/commands/aspire-describe/
+  - title: aspire wait
+    url: https://aspire.dev/reference/cli/commands/aspire-wait/
+parameters:
+  catalog-region: academy-west
+checks:
+  - id: web-waits-for-api
+    name: The storefront waits for catalog readiness
+    type: waitsFor
+    from: web
+    to: api
+  - id: catalog-ready
+    name: The catalog readiness endpoint returns 200
+    type: http
+    resource: api
+    path: /health
+    status: 200
+    hint: Check the log explaining why the catalog isn't ready. Changing the AppHost probe doesn't fix the catalog itself.
+  - id: catalog-uses-region
+    name: The running catalog uses the supplied region
+    type: http
+    resource: api
+    path: /development/catalog-region
+    json:
+      /region: academy-west
+    hint: Pass the parameter to the API, not a local literal.
+  - id: storefront-starts
+    name: The storefront can serve the catalog after startup
+    type: http
+    resource: web
+    path: /
+    status: 200
+    contains: Walnut desk organizer
+wrongFails:
+  bypass-readiness: [catalog-ready, catalog-uses-region]
+  hardcode-local: [catalog-uses-region]
+  wait-for-process: [web-waits-for-api]

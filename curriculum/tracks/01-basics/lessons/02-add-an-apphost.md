@@ -1,25 +1,27 @@
 ---
 title: Add an AppHost
-order: 2
+order: 1
+xp: 20
 challenge: basics-add-apphost
 ---
 
-From the folder with `Bazaar.slnx`, run `aspire init --language csharp`. Use a C# AppHost for this exercise; that choice doesn't constrain the languages of the services it runs. If the generated `Bazaar.AppHost` project is missing from `dotnet sln Bazaar.slnx list`, add it with `dotnet sln Bazaar.slnx add Bazaar.AppHost`.
+Put `Bazaar.Api` (`GET /products`) and `Bazaar.Web` (the storefront) under one AppHost. Both need an HTTP endpoint; only `web` should be marked external. Leave `ApiBaseUrl` alone for now. `AcademyFixtures.cs` belongs to the grader.
 
-In `Bazaar.AppHost/AppHost.cs`, register both projects. Paths are relative to the AppHost directory:
+## Read the model
 
-```csharp
-var builder = DistributedApplication.CreateBuilder(args);
+An AppHost describes resources and the annotations attached to them. A project resource identifies what to run; endpoint annotations describe how to reach it. Marking an existing endpoint external expresses ingress intent. It doesn't create a listener, add authentication, or block local access to other endpoints.
 
-builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj");
-builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")
-    .WithExternalHttpEndpoints();
+You might see `AddProject<T>()` in older AppHosts. It uses metadata generated from a project reference and is obsolete in Aspire 17. `AddDotnetProject` from `Aspire.Hosting.Dotnet` takes the project path instead. During a local run, DCP launches the service process and allocates its endpoints. A proxied endpoint has two sides: the port callers reach and the port the process listens on. With no fixed port, Aspire can pick a different one on the next run. See [inner-loop networking](https://aspire.dev/fundamentals/networking-overview/).
 
-builder.Build().Run();
-```
+<div class="predict">
 
-`WithExternalHttpEndpoints()` marks existing HTTP(S) endpoints as external in the model. It doesn't add an endpoint or enforce access control. Mark only `web`, the entry point users open.
+**Predict:** `aspire describe api` shows a URL different from `http://localhost:5100` in `Bazaar.Web/appsettings.json`. Will adding the API to the AppHost update that setting?
 
-## Try it
+<details><summary>Check your answer</summary>
 
-Run `aspire-academy check` from the workspace. Then run `aspire run` and find `api` and `web` in the dashboard. Compare the API's listed URL with `ApiBaseUrl`. If the storefront can't load its products yet, leave that for [Service discovery](/tracks/basics/04-service-discovery/). Stop the AppHost when you're done.
+No. The URL in the running model tells you where Aspire is serving the endpoint; it doesn't rewrite application files. A port Aspire allocates isn't a contract across runs.
+
+</details>
+</div>
+
+Run `aspire-academy check`. To see the difference between the model and the fixed URL, run `aspire run`, then `aspire describe api` in a second terminal. Compare its endpoint with `ApiBaseUrl` and stop the AppHost when you're done.

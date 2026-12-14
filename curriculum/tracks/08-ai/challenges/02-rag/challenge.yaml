@@ -1,0 +1,61 @@
+id: ai-rag
+title: Retrieve before answering
+order: 2
+xp: 175
+summary: Index the catalog in a one-shot worker and make the API answer from retrieved records.
+lesson: 02-rag
+principles: [backing-services, startup-vs-runtime]
+task: |
+  Run `Bazaar.Ingest` as `ingest` with the catalog database, Qdrant `vectors` and a connection named `embeddings`
+  (same fake endpoint and key as chat, model `bazaar-embed`). The worker must exit successfully after its vector writes
+  are searchable. Run ingestion after `catalog-seed`, then wait for ingestion before the API accepts requests.
+
+  Index each product name under its numeric product ID in the `catalog` collection using cosine distance.
+  Add `POST /assistant/products` with `{"text":"Brass desk lamp"}`. Use the same embedding model to search for
+  one match, rejecting scores below 0.6. Pass the retrieved row to chat in a system message on its own line,
+  formatted as `PRODUCT <id>: <name>`. Return the response as `answerText` and the retrieved IDs as `productIds`.
+  With no match, return `"No matching catalog product."` and `[]` without calling chat.
+hints:
+  - The API opening its port and the vector database starting don't prove the catalog is searchable.
+  - CatalogIndex.cs is the one-shot writer; keep retrieval and prompt assembly inside Bazaar.Api.
+  - Use `AddQdrant`, `AddQdrantClient`, `AddEmbeddingGenerator`, and `WaitForCompletion`. Use the same collection and distance on both sides.
+  - 'Upsert points with `wait: true`. Give QueryAsync `limit: 1`, `scoreThreshold: 0.6f`, and `payloadSelector: true`.'
+checks:
+  - { id: ingest-project, name: Runs the catalog ingest project, type: resource, resource: ingest, kind: project, project: Bazaar.Ingest/Bazaar.Ingest.csproj }
+  - { id: ingest-vectors, name: Ingest receives its vector store, type: reference, from: ingest, to: vectors }
+  - { id: ingest-after-seed, name: Indexer waits for the seeded catalog, type: waitsFor, from: ingest, to: catalog-seed, kind: completion }
+  - { id: api-vectors, name: API receives its vector store, type: reference, from: api, to: vectors }
+  - { id: ingest-completed, name: API waits for completed ingestion, type: waitsFor, from: api, to: ingest, kind: completion }
+  - id: finds-lamp
+    name: Retrieves the lamp and sends the record to chat
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"Brass desk lamp"}'
+    json: { /productIds: "[4]", /answerText: "Catalog: 4: Brass desk lamp" }
+  - id: finds-skillet
+    name: A different query retrieves a different product
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"Cast iron skillet"}'
+    json: { /productIds: "[5]", /answerText: "Catalog: 5: Cast iron skillet" }
+  - id: no-match
+    name: No relevant vector means no model-generated answer
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"unrelatedxyz"}'
+    json: { /productIds: "[]", /answerText: "No matching catalog product." }
+  - id: model-traffic
+    name: The worker and queries embed and only matching queries chat
+    type: http
+    resource: fake-model
+    path: /faults/stats
+    json: { /embeddingCalls: "4", /chatCalls: "2" }
+wrongFails:
+  context-omitted: [finds-lamp, finds-skillet]
+  always-pick-nearest: [no-match, model-traffic]

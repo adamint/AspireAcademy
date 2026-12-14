@@ -5,16 +5,19 @@ xp: 175
 summary: Replace the hardcoded catalog with products read from PostgreSQL.
 lesson: 01-postgres
 mode: run
+principles: [backing-services, startup-vs-runtime]
 task: |
-  Replace the hardcoded catalog with live reads from PostgreSQL. The starter supplies `ProductStore` and `Aspire.Npgsql`.
+  Point Bazaar at a real catalog and stop it from serving traffic until that catalog exists.
 
-  1. Add `Aspire.Hosting.PostgreSQL` (17.0.1) to `Bazaar.AppHost`. Add server `postgres` with database `catalogdb`. Reference `catalogdb` from `api` and wait for it.
-  2. In `Bazaar.Api`, register the `catalogdb` data source and `ProductStore`. Initialize the store before serving requests.
-  3. Read from the store on each `GET /products` and `GET /products/{id}`. Keep the list in ID order and return 404 for an unknown numeric ID. Keep the `Product` record. Change `app.MapAcademyFixtures(products)` to `app.MapAcademyFixtures()` once you remove the hardcoded array; the supplied Development route now edits PostgreSQL.
+  Add the PostgreSQL hosting integration at version 17.0.1. Model server `postgres` and its database `catalogdb`. Give both `api` and the supplied `Bazaar.CatalogSeed` project (`catalog-seed`) the logical database connection. In run mode, the job starts when `catalogdb` is ready; the API waits for the job to exit successfully. Keep the job out of publish mode.
+
+  Set `Catalog__SeedExternally` to `true` on `api` when the job is in use. In the API, consume the injected `catalogdb` connection using `ProductStore`. Both reads must reflect edits without a restart; the list stays in ID order, and missing IDs get 404. Keep `Product` and the fixture hook; it no longer needs the hardcoded array.
+
 hints:
-  - "Which resource's connection string names the catalog database?"
-  - "`builder.AddNpgsqlDataSource(\"catalogdb\")` registers the data source. `builder.Services.AddSingleton<ProductStore>()` lets you inject the store into each route."
-  - "Use `GetRequiredService<ProductStore>()` on `app.Services` to initialize the store. Its `ListAsync` and `FindAsync` methods accept the request's `CancellationToken`."
+  - "A server can accept connections before the catalog schema and rows exist. Which process can tell Aspire the seed is done?"
+  - "The job lives in `Bazaar.CatalogSeed`; put the ordering edge and setting on `api` in `Bazaar.AppHost/AppHost.cs`."
+  - "Use `WaitFor` for the database and `WaitForCompletion` for the one-shot project. The API client integration is `AddNpgsqlDataSource`."
+  - 'Inside `builder.ExecutionContext.IsRunMode`, use `api.WithEnvironment("Catalog__SeedExternally", "true").WaitForCompletion(seed)`. Only initialize inside `Bazaar.Api` when that setting is false.'
 docs:
   - title: Set up PostgreSQL in the AppHost
     url: https://aspire.dev/integrations/databases/postgres/postgres-host/
@@ -52,6 +55,39 @@ checks:
     variable: ConnectionStrings__catalogdb
     contains: "{catalogdb.connectionString}"
     hint: WithReference on the database injects the connection string under its resource name.
+  - id: catalog-seed-project
+    name: catalog-seed runs the supplied seed project
+    type: resource
+    resource: catalog-seed
+    kind: project
+    project: Bazaar.CatalogSeed/Bazaar.CatalogSeed.csproj
+    hint: Add the one-shot project to the run-mode graph as catalog-seed.
+  - id: seed-references-catalog
+    name: catalog-seed references catalogdb
+    type: reference
+    from: catalog-seed
+    to: catalogdb
+    hint: The job needs the logical database connection just like the API.
+  - id: seed-waits-for-catalog
+    name: catalog-seed waits for catalogdb
+    type: waitsFor
+    from: catalog-seed
+    to: catalogdb
+    hint: Wait for the database to be ready before starting the job.
+  - id: api-waits-for-seed
+    name: api waits for catalog-seed to succeed
+    type: waitsFor
+    from: api
+    to: catalog-seed
+    kind: completion
+    hint: A successful exit, not a running process, tells the API it can serve the catalog.
+  - id: api-expects-external-seed
+    name: api uses the one-shot seed in run mode
+    type: env
+    resource: api
+    variable: Catalog__SeedExternally
+    value: "true"
+    hint: Set this on the API in the same branch that adds the seed job.
   - id: catalog-price-edit
     name: The Development price edit updates product 5
     type: http
@@ -60,7 +96,7 @@ checks:
     path: /development/catalog/5/price
     body: '{"price":43.25}'
     status: 204
-    hint: Check that ProductStore is initialized and the supplied Development route can resolve it.
+    hint: Check that catalog-seed exited successfully, populated catalogdb and the supplied route can resolve ProductStore.
   - id: catalog-list-reads-price
     name: The product list shows the edited price
     type: http
@@ -89,4 +125,5 @@ checks:
 wrongFails:
   hardcoded-catalog: [catalog-list-reads-price]
   references-server: [api-references-catalog, api-gets-catalog-connection]
+  seed-skips-product: [catalog-price-edit, catalog-list-reads-price, catalog-detail-reads-price]
   static-detail: [catalog-detail-reads-price]

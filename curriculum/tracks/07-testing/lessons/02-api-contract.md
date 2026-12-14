@@ -1,26 +1,46 @@
 ---
-title: Test the product API contract
+title: Test Bazaar under partial failure
 order: 2
+xp: 250
 challenge: testing-api-contract
 ---
 
-Test what an API caller gets: the price of a known product and the exact status for a missing one. Run `aspire-academy start testing-api-contract` in your Bazaar workspace.
+An order can return 202 and still never be processed. Stop the worker from your test, place an order while it's down, and follow that order through recovery.
 
-Add the two facts to the `BazaarTests` partial class. Use `CreateHttpClient("api")` on the [fixture from the storefront test](../01-first-test/). `web` already waits for `api`, so that fixture's `web` readiness wait covers startup for the API cases too. Share the read-only catalog; if a case writes to it, isolate the data or reset it before the next case.
+## Assert the caller's contract
 
-## Check JSON as data
+Read the product list as JSON, not text: field order and whitespace aren't part of the contract. On the missing-product route, use a missing **numeric** ID. A nonnumeric ID can get 404 from routing without ever reaching the lookup, and "any error" can't distinguish a missing product from an outage.
 
-Read `GET /products` with `GetFromJsonAsync<Product[]>`. Use a test-side record with `int Id`, `string Name` and `decimal Price`. Find product `1` and assert the name and `34.00m` price on that same item. Neither JSON spacing nor array order is part of this contract.
+## Pick the fault instead of waiting for it
 
-## Check the exact error status
+**Partial failure:** Losing the worker should delay processing, not take the catalog or order intake offline. Use the supplied worker control to stop the consumer and wait for it to exit before sending the request. Keep RabbitMQ running; stopping the broker would test a different failure.
 
-Call `GET /products/999999`. `/products/nope` could return 404 just because it didn't match the `:int` route. The numeric ID reaches the lookup. Use `GetAsync` so you can inspect the status without turning the expected 404 into an exception:
+<div class="predict">
 
-```csharp
-using var response = await api.GetAsync("/products/999999");
-Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-```
+**Predict:** The API returns 202 while the worker is down. The order status stays `pending` after it comes back. Can the test conclude that the request survived?
 
-## Try it
+<details><summary>Check your answer</summary>
 
-Run `aspire-academy check`. The two broken copies keep the product name but change the price, or return 503 for a missing ID. A caller shouldn't treat either response as correct.
+No. The API can write the pending row and return 202 without publishing a message. The same order ID must become `processed` after the worker resumes.
+
+</details>
+</div>
+
+**Deterministic tests:** Control when the worker is down, not how long RabbitMQ takes to deliver. After restart, poll the order by its returned ID with a deadline. Retry only `pending`: a 404 or a different order ID is a failure, not another reason to wait. Restart the worker in `finally` so a failed assertion doesn't contaminate the shared fixture.
+
+## Override the test input
+
+Pass a non-default name as an [AppHost argument](https://aspire.dev/testing/manage-app-host/#pass-arguments-to-your-apphost) when creating the shared fixture. An assertion on `<h1>` during the outage proves both that the storefront responded and that the name reached the visible page.
+
+<div class="predict">
+
+**Predict:** A test sets `Store__Name` directly on `web` and sees the right heading. Would it fail if the AppHost's parameter binding were removed?
+
+<details><summary>Check your answer</summary>
+
+No. The test supplied the value after the boundary where the bug lives. Pass the input to the AppHost, then observe the heading from the running storefront.
+
+</details>
+</div>
+
+Run `aspire-academy check`. If the copy that drops orders still passes, find the last point your test observes: acceptance, pending, or processing.

@@ -4,12 +4,16 @@ order: 3
 xp: 150
 summary: Make the storefront follow the API's address and its data.
 lesson: 04-service-discovery
+principles: [startup-vs-runtime]
 task: |
-  Give `web` a reference to `api` and make it wait for API readiness, not for the API to exit. Set the named `api` client's base address in `Bazaar.Web` to `https+http://api`, remove `ApiBaseUrl` from its appsettings.json, and keep rendering the API's products at `/`.
+  Start `web` only after `api` is ready. The storefront must use the API address Aspire supplies, not `ApiBaseUrl`, and render current products at `/` even when the API's port changes.
+
+  Keep the existing behavior on request failure for this lab. If the API loses its catalog route after startup, `web` must still answer its liveness probe, but it can't serve the live catalog.
 hints:
   - "Look for two separate things in the AppHost: a way for web to find api and a condition for starting web."
-  - "Add `.WithReference(api)` and `.WaitFor(api)` to `web`. The API is a long-running service, not a job that exits."
-  - "Use `new Uri(\"https+http://api\")` as the named client's `BaseAddress`. Keep using the client from `IHttpClientFactory` to fetch `/products`."
+  - "In `AppHost.cs`, inspect the `web` resource. In `Bazaar.Web/Program.cs`, inspect the named client, not the route that renders products."
+  - "`WithReference` supplies the endpoint configuration; `WaitFor` gates on readiness. Use the discovery-enabled client from `IHttpClientFactory`."
+  - "Set the named client's `BaseAddress` to `new Uri(\"https+http://api\")`. You no longer need `ApiBaseUrl` in the web appsettings file."
 docs:
   - title: Service discovery
     url: https://aspire.dev/fundamentals/service-discovery/
@@ -67,9 +71,29 @@ checks:
     contains: "<li>Copper kettle:"
     notContains: "<li>Walnut desk organizer:"
     hint: Check that the storefront loads /products on each request instead of rendering a saved copy of the catalog.
+  - id: remove-catalog-after-startup
+    name: The API's catalog route becomes unavailable after the storefront starts
+    type: http
+    resource: api
+    method: POST
+    path: /_academy/remove-catalog
+    status: 204
+    hint: Check that Bazaar.Api still calls MapAcademyFixtures; the grader controls the catalog failure from there.
+  - id: web-stays-alive
+    name: The storefront is still alive without its catalog dependency
+    type: http
+    resource: web
+    path: /alive
+    hint: A readiness wait gates startup. Check that the web service itself is still running.
+  - id: live-catalog-unavailable
+    name: The live catalog request fails even though the storefront is alive
+    type: http
+    resource: web
+    path: /
+    status: 500
+    hint: Keep the original error behavior for this lab. Don't serve hardcoded products when the call to api fails.
 wrongFails:
-  # Waiting for the long-running API to exit also prevents the runtime checks from running.
-  extra-completion-wait: [web-does-not-wait-for-api-exit, web-shows-products, api-renames-product, web-shows-updated-product]
+  extra-completion-wait: [web-does-not-wait-for-api-exit]
   hardcoded-url: [web-shows-products, web-shows-updated-product]
   no-wait: [web-waits-for-api]
-  static-storefront: [web-shows-updated-product]
+  static-storefront: [web-shows-updated-product, live-catalog-unavailable]

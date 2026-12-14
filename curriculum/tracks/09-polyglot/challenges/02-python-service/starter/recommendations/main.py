@@ -1,9 +1,9 @@
 from fastapi import FastAPI
 
-from academy_fixtures import add_fixture_routes, fixture_response
+from telemetry import configure_tracing
 
-app = FastAPI()
-add_fixture_routes(app)
+app = FastAPI(telemetry={"tracing": False, "auto_configure": False})
+configure_tracing()
 
 
 @app.get("/health")
@@ -13,4 +13,4 @@ def health():
 
 @app.get("/recommendations")
 async def recommendations():
-    return fixture_response(app) or {"productIds": [2, 4]}
+    return {"productIds": [2, 4]}

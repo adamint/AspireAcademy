@@ -2,20 +2,30 @@
 title: Clear the inbox from the dashboard
 order: 2
 challenge: extending-commands-and-events
+xp: 125
 ---
 
-Log Mailpit's URL when Aspire allocates it. Clear the inbox only when an operator asks. Both changes belong in `AddMailPit`.
+Give operators a **Clear inbox** action and a resource log that shows where the inbox opens. The allocation handler should never clear the inbox.
 
-```bash
-aspire-academy start extending-commands-and-events
-```
+## Choose the event by what it guarantees
 
-## An address isn't readiness
+[`BeforeStartEvent`](https://aspire.dev/app-host/eventing/) is AppHost-wide. Its model and services are available, but this isn't the point to read a resource's assigned address. `BeforeResourceStartedEvent` applies to one resource and runs before Aspire starts it.
 
-`OnResourceEndpointsAllocated` receives `ResourceEndpointsAllocatedEvent` after Aspire assigns addresses. Resolve `ResourceLoggerService` from `evt.Services` and log `resource.GetEndpoint("http").Url` on the `mail` row. Don't contact the service from this callback: having an address doesn't mean the server is listening. `BeforeResourceStartedEvent` is a pre-start hook, not a readiness signal either.
+Use `OnResourceEndpointsAllocated` when you need the assigned address, such as for a resource log. `ResourceEndpointsAllocatedEvent` doesn't tell you whether the process is listening. `ResourceReadyEvent` signals the first ready transition; it isn't a feed of health changes.
 
-Mailpit already exposes `DELETE /api/v1/messages`. Use `WithHttpCommand` rather than adding an admin route to Bazaar. Unlike the [catalog command](/tracks/observability/03-dashboard-commands/), this action needs `HttpCommandOptions.Method = HttpMethod.Delete`, not the default `POST`. Set `ConfirmationMessage` before exposing the action.
+## Make the operator action explicit
 
-If the action didn't fit one HTTP request, `WithCommand(name, displayName, executeCommand, commandOptions)` takes an AppHost callback returning `Task<ExecuteCommandResult>`. `WithHttpCommand` builds that callback for you and uses `HttpCommandOptions`, which inherits `CommandOptions`.
+[`WithCommand`](https://aspire.dev/fundamentals/custom-resource-commands/) registers an AppHost callback that returns `Task<ExecuteCommandResult>`. Use it for work that needs more than one HTTP request or doesn't use HTTP. For a single request, `WithHttpCommand` resolves a named endpoint at invocation time and reports an unsuccessful response as a failed command.
 
-Run `aspire-academy check`. Try leaving out the method: does the command name still pass? Which check catches the mistake?
+`HttpCommandOptions` inherits `CommandOptions`. Set a confirmation prompt for destructive work in the dashboard and check the service's API for the method. `WithHttpCommand` defaults to `POST`.
+
+<div class="predict">
+
+**Predict:** The dashboard shows **Clear inbox** and the resource log shows the right URL. Can that still be broken?
+
+<details><summary>Check your answer</summary>
+
+Yes. The name proves the command is registered and the log proves Aspire allocated an address. Seed the inbox, invoke the command, and check that the message is gone. That tests the request against the actual recipient.
+
+</details>
+</div>

@@ -64,11 +64,13 @@ public sealed partial class CommandChecks
     [Fact]
     public async Task AllocationLogsTheAssignedAddressOnMail()
     {
-        await using var app = await BuildAsync();
+        using var http = new InboxHttp(HttpStatusCode.OK);
+        await using var app = await BuildAsync(http);
         var mail = AllocateMailEndpoint(app);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await app.Services.GetRequiredService<IDistributedApplicationEventing>()
             .PublishResourceEndpointsAllocatedAsync(new(mail, app.Services), timeout.Token);
+        Assert.Null(http.Method);
         var logs = app.Services.GetRequiredService<ResourceLoggerService>();
         var expectedUrl = mail.GetEndpoint("http").Url;
         try

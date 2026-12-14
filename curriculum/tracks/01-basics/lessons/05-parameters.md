@@ -1,23 +1,25 @@
 ---
 title: Parameters
-order: 5
+order: 4
+xp: 20
 challenge: basics-parameters
 ---
 
-Let each deployment set the storefront's `<h1>` without rebuilding `Bazaar.Web`.
+Make preview and production show different store names in the storefront heading without rebuilding `Bazaar.Web`.
 
-Declare `var storeName = builder.AddParameter("store-name");` in the AppHost. Supply a local value in `Bazaar.AppHost/appsettings.json`, alongside the existing settings:
+**Config belongs outside the build.** The AppHost input and the service setting are separate: `Parameters:store-name` is an input to the model; `Store__Name` is the environment variable the model passes to `web`. The web app's configuration provider treats `__` as `:`, so the app still reads `Store:Name`. A value copied into code breaks the link between configuration and what the app serves.
 
-```json
-"Parameters": {
-  "store-name": "Bazaar"
-}
-```
+For a password, declare a [secret parameter](https://aspire.dev/fundamentals/external-parameters/) with `secret: true` to mark the value sensitive. That flag doesn't encrypt a value you put in `appsettings.json`. See [Secrets](/tracks/config/03-secrets/) for storage. For unattended runs, supply required values up front: Aspire can prompt for missing values only when interaction is available.
 
-Chain `.WithEnvironment("Store__Name", storeName)` onto `web`. The app reads `Store:Name`; the environment variable uses `__` to separate those two parts of the key. Pass the parameter resource, not a copy of the local value.
+<div class="predict">
 
-If the value is missing, Aspire can prompt when an interaction service is available. Don't rely on a prompt in unattended runs.
+**Predict:** Both environments start from the same build. The AppHost receives a preview override, but `Store__Name` on `web` is still a literal `Bazaar`. Which name renders?
 
-## Try it
+<details><summary>Check your answer</summary>
 
-Run `aspire-academy check`. It supplies a different store name and checks the rendered heading. The local `"Bazaar"` value should still work when no override is supplied.
+`Bazaar`. Declaring an input doesn't inject it. `web` still gets the literal value, so the AppHost override never reaches `Store:Name`.
+
+</details>
+</div>
+
+Run `aspire-academy check`. It overrides the store name with one containing `&` and checks the heading, not just the browser tab title.

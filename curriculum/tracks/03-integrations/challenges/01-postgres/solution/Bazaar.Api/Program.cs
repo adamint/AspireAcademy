@@ -7,7 +7,10 @@ builder.Services.AddSingleton<ProductStore>();
 
 var app = builder.Build();
 
-await app.Services.GetRequiredService<ProductStore>().InitializeAsync();
+if (!app.Configuration.GetValue<bool>("Catalog:SeedExternally"))
+{
+    await app.Services.GetRequiredService<ProductStore>().InitializeAsync();
+}
 app.MapDefaultEndpoints();
 app.MapAcademyFixtures();
 

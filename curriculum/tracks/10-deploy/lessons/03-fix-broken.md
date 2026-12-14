@@ -1,26 +1,46 @@
 ---
 title: Diagnose a worker that exits in Compose
 order: 3
+xp: 20
 challenge: deploy-fix-broken
 ---
 
-An order processed locally; in Compose the worker exits before subscribing, even when the broker is already up. Start with the generated config, not a longer wait.
+The API accepts a new order in Compose, but the worker exits before subscribing. The same order path works under `aspire run`. Save the broken artifact before changing anything:
 
 ```bash
 aspire-academy start deploy-fix-broken
 aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/before
 ```
 
-Put the `api` and `worker` service entries side by side. Use the clients registered in `Bazaar.Worker/Program.cs` to work out which environment entries the worker needs. Trace the difference back to the AppHost. Keep the API's working configuration as a control; you shouldn't need to edit either service.
+Compare `api.environment` and `worker.environment`, then check what the worker reads at startup. A missing input, an address on the wrong network and a dependency that isn't ready can all prevent processing; they leave different evidence. Fix the setting at its source. Publish to `./aspire-output/after` and diff the files. Don't patch `docker-compose.yaml`: the next publish would erase that fix.
 
-## Check what didn't change
+<div class="predict">
 
-In Aspire 17.0.1, the [Compose exporter](https://github.com/microsoft/aspire/blob/v17.0.1/src/Aspire.Hosting.Docker/DockerComposeServiceResource.cs#L184-L208) emits `service_started` for a `WaitFor` dependency. That says the dependency started, not that it can accept connections. Repair the missing startup input first; this incident doesn't require a readiness change.
+**Predict:** Both services have valid broker addresses, but the worker intermittently fails on a cold start. Would publishing the broker's port help?
 
-```bash
-aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/after
-diff -u ./aspire-output/before/docker-compose.yaml ./aspire-output/after/docker-compose.yaml
-aspire-academy check
-```
+<details><summary>Check your answer</summary>
 
-Find the line that now lets the worker connect. Check that the waits and host ports didn't change.
+No. Publishing a host port doesn't make the broker accept connections sooner. Look for an actual readiness condition or a bounded connection retry in the worker.
+
+</details>
+</div>
+
+<div class="predict">
+
+**Predict:** The storefront responds and a new order returns `202 Accepted`. What still needs to be true before you call the deployment good?
+
+<details><summary>Check your answer</summary>
+
+Read the status of that same order ID and look for `processed`. The API response proves it accepted the request; it doesn't prove the worker consumed the message or wrote the result to PostgreSQL.
+
+</details>
+</div>
+
+Run `aspire-academy check` with Docker running. Unlike the first two labs, this runs the deploy pipeline, builds images and starts an isolated Compose project. The grader supplies synthetic release inputs, reads a real catalog product, and checks that a new order reaches `processed`. It tears down its project and volume afterward; the first image build can take longer. A successful `aspire publish` is not a substitute for this smoke check.
+
+## Electives
+
+- [Kubernetes](https://aspire.dev/deployment/kubernetes/): In a separate copy of the app, replace the Compose target with `AddKubernetesEnvironment` from `Aspire.Hosting.Kubernetes` and publish to a different directory. Compare one generated service's port and secret reference with the Compose version. You don't need a cluster to read the generated files.
+- [Azure Blob Storage](https://aspire.dev/integrations/cloud/azure/azure-storage-blobs/): In a separate copy, configure an Azure Storage resource with `RunAsEmulator()` and run locally with Docker. Compare the emulator endpoint and the blob client's connection name. No subscription is needed unless you provision the Azure resource.
+
+Compare your before/after Compose diff with the smoke result: identify the change that fixed processing and the checks that show ingress and database configuration stayed intact.

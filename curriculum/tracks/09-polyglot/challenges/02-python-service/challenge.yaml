@@ -1,137 +1,59 @@
 id: polyglot-python-service
-title: An optional service went down
+title: Find the missing Python span
 order: 2
 xp: 150
-summary: Keep the catalog independent of Python and give callers a bounded failure when recommendations aren't usable.
+summary: Follow a request from the Vite storefront into the Bazaar API and find out why the trace ends before Python.
 lesson: 02-python-service
+principles: [trace-propagation]
 mode: run
 parameters:
   store-name: Bazaar
-  recommendations-fixtures: "true"
 task: |
-  Python recommendations are optional. The AppHost currently waits for that service before it starts `api`, and the API trusts any successful response it gets back.
+  `GET /api/recommendations` through `storefront` returns `[2, 4]` in `productIds`, but the trace stops at the Bazaar API.
 
-  In `Bazaar.AppHost/RecommendationsHosting.cs`, keep the `api` reference to `recommendations` without making Python a startup prerequisite. Keep the service internal with its existing `http` endpoint. Leave the working storefront proxy in place.
-
-  In `Bazaar.Api/RecommendationEndpoints.cs`, make `GET /recommendations` call the Python service using discovery. Return its nonempty `productIds` array of positive 32-bit integers as JSON. Return 503 for a non-success response, a transport failure, malformed JSON, or an invalid array. Bound the whole downstream call, including reading its body, to two seconds. Honor cancellation from the caller.
-
-  Run `aspire-academy check`. It checks the catalog during a recommendations failure, changes the Python response, and exercises invalid and slow responses.
+  Fix `recommendations/main.py`. A call through the storefront must still return those IDs, and the receiving FastAPI server span for `GET /recommendations` must belong to the same trace as `api`. Keep the supplied exporter and resource identity; don't hard-code a collector address or change the API.
 hints:
-  - Find the edge that makes the optional service a startup prerequisite. Do you need to remove the address too?
-  - A 200 from Python tells you nothing about the body. Validate productIds before returning it.
-  - Apply one timeout to sending and reading the response. If you use a linked cancellation token, distinguish your own deadline from the incoming cancellation token.
+  - An exporter sends spans that already exist. What in the receiving process creates a server span from an incoming request?
+  - Compare the SDK setup in `recommendations/telemetry.py` with the FastAPI setup in `recommendations/main.py`.
+  - The OpenTelemetry FastAPI instrumentor extracts the request's trace context. Let it use the tracer provider the starter already configured.
+  - Import `FastAPIInstrumentor` from `opentelemetry.instrumentation.fastapi` and call `FastAPIInstrumentor.instrument_app(app)` after `configure_tracing()`.
 docs:
   - title: Python integration
     url: https://aspire.dev/integrations/frameworks/python/
+  - title: Python OpenTelemetry with the Aspire dashboard
+    url: https://aspire.dev/dashboard/standalone-for-python/
 wrongFails:
-  wait-for-start: [catalog-does-not-wait-on-python]
-  static-recommendations: [unavailable-recommendations, api-uses-live-recommendations, invalid-recommendations, slow-recommendations]
-  forwards-any-json: [invalid-recommendations]
-  slow-timeout: [slow-recommendations]
+  isolated-provider: [python-receives-recommendations, recommendations-cross-language-trace]
+  local-span: [recommendations-cross-language-trace]
 checks:
-  - id: recommendations-uvicorn
-    name: Recommendations runs on Uvicorn
-    type: resource
+  - id: recommendations-ready
+    name: Python is ready for the trace request
+    type: healthy
     resource: recommendations
-    kind: uvicornApp
-    hint: Check that recommendations still uses the supplied ASGI entry point.
-  - id: recommendations-http
-    name: The http endpoint on recommendations stays internal
-    type: endpoint
-    resource: recommendations
-    endpoint: http
-    external: false
-    hint: Keep the integration's named endpoint; it doesn't need to be exposed to browsers.
-  - id: api-recommendations-reference
-    name: The API still gets the address of recommendations
-    type: reference
-    from: api
-    to: recommendations
-    hint: Removing a readiness dependency should not remove address injection.
-  - id: catalog-does-not-wait-on-python
-    name: The API starts without waiting for Python
-    type: waitsFor
-    from: api
-    to: recommendations
-    present: false
-    hint: Check for any startup wait on recommendations, even one that only waits for the process to start.
-  - id: set-unavailable
-    name: Python stops serving recommendations
-    type: http
-    resource: recommendations
-    endpoint: http
-    path: /development/mode/unavailable
-    method: POST
-    status: 204
-    hint: Leave the supplied Python process and its grader-only control route in place.
-  - id: catalog-works-during-outage
-    name: The catalog still works through the storefront
+    hint: Check the recommendations logs for an import error or a failed startup.
+  - id: storefront-recommendations
+    name: The storefront serves recommendations from the API
     type: http
     resource: storefront
     endpoint: http
-    path: /api/products
+    path: /api/recommendations
     json:
-      /0/id: "1"
-      /0/name: Walnut desk organizer
-    hint: Keep the catalog and its Vite proxy independent of the recommendations call.
-  - id: unavailable-recommendations
-    name: The API returns 503 when Python can't serve recommendations
-    type: http
-    resource: api
-    endpoint: http
-    path: /recommendations
-    status: 503
-    hint: Check what your handler does with a non-success response from Python.
-  - id: set-changed-ids
-    name: Python serves different product IDs
-    type: http
+      /productIds: "[2,4]"
+    hint: Leave the Vite proxy and Python route in place. Check that tracing changes don't stop the Python app from serving requests.
+  - id: python-receives-recommendations
+    name: Python exports a span for the recommendations request
+    type: trace
     resource: recommendations
-    endpoint: http
-    path: /development/mode/changed
-    method: POST
-    status: 204
-    hint: Leave the supplied Python fixture in place so the grader can vary the response.
-  - id: api-uses-live-recommendations
-    name: The API returns the product IDs Python serves now
-    type: http
-    resource: api
-    endpoint: http
-    path: /recommendations
-    json:
-      /productIds: "[5,1]"
-    hint: Read the response from the discovered Python endpoint instead of returning a fixed list.
-  - id: set-invalid-ids
-    name: Python returns JSON with invalid product IDs
-    type: http
+    span: GET /recommendations
+    attributes:
+      http.route: /recommendations
+    hint: Check that FastAPI instrumentation uses the provider that has the OTLP exporter.
+  - id: recommendations-cross-language-trace
+    name: The API and Python spans belong to the same trace
+    type: trace
     resource: recommendations
-    endpoint: http
-    path: /development/mode/invalid
-    method: POST
-    status: 204
-    hint: Leave the supplied Python fixture in place so the grader can vary the response.
-  - id: invalid-recommendations
-    name: The API rejects a 200 with invalid product IDs
-    type: http
-    resource: api
-    endpoint: http
-    path: /recommendations
-    status: 503
-    hint: Inspect the type and value of each ID, not just the downstream status code.
-  - id: set-slow-body
-    name: Python delays the end of its response body
-    type: http
-    resource: recommendations
-    endpoint: http
-    path: /development/mode/slow
-    method: POST
-    status: 204
-    hint: Leave the supplied Python fixture in place so the grader can vary the response.
-  - id: slow-recommendations
-    name: The API gives up on a slow response body
-    type: http
-    resource: api
-    endpoint: http
-    path: /recommendations
-    status: 503
-    maxSeconds: 3
-    hint: The delay occurs after the headers. Make sure the same deadline covers reading the body too.
+    span: GET /recommendations
+    attributes:
+      http.route: /recommendations
+    resources: [api, recommendations]
+    hint: Check whether Python extracts the incoming trace context rather than starting a new root span.

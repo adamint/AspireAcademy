@@ -1,0 +1,97 @@
+id: observability-custom-telemetry
+title: Trace an order across RabbitMQ
+order: 1
+xp: 175
+summary: Follow one order from the API to the worker and count the orders RabbitMQ accepts.
+lesson: 01-custom-telemetry
+mode: run
+principles: [trace-propagation]
+task: |
+  Make one trace show the `POST /orders` request, its `orders.publish` child span, and the worker's `orders.process` span. On both custom spans, record `messaging.destination.name` and `bazaar.order.quantity`. The worker's "Processed order" log should belong to that same trace.
+  Use `Bazaar.Orders` for the activity source and meter. Export an untagged `orders_placed` count that increases by one per confirmed publish and never increases for rejected requests.
+  Keep order validation, persistence, and acknowledgement behavior unchanged. Compare one accepted and one rejected order in the dashboard.
+hints:
+  - An HTTP request and a queue delivery can have the same order ID and still belong to different traces. The worker needs the publisher's context, not another copy of the order ID.
+  - Look at the awaited publish in `Bazaar.Api/OrderEndpoints.cs`, the delivery callback in `Bazaar.Worker/OrderWorker.cs`, and the tracing and metrics sections of ServiceDefaults.
+  - Use `TraceContextPropagator.Inject` and `Extract` on RabbitMQ message headers. Write strings; RabbitMQ delivers AMQP long strings as `byte[]`. Subscribe with `AddSource` and `AddMeter`.
+  - Pass `extracted.ActivityContext` to the consumer `StartActivity` overload. On the producer, inject `Activity.Current.Context` inside the publish scope, and call `OrdersPlaced.Add(1)` only after the awaited publish succeeds.
+docs:
+  - title: C# Service Defaults
+    url: https://aspire.dev/fundamentals/service-defaults/
+  - title: OpenTelemetry and distributed tracing
+    url: https://aspire.dev/fundamentals/telemetry/
+checks:
+  - id: accepted-order
+    name: A valid order is accepted
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":5,"quantity":3}'
+    status: 202
+    hint: Keep the existing order handler and await the confirmed publish.
+  - id: invalid-quantity
+    name: A zero quantity is rejected
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":5,"quantity":0}'
+    status: 400
+    hint: Validate the quantity before building or publishing an order.
+  - id: missing-product
+    name: An unknown product is rejected
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":9999,"quantity":1}'
+    status: 404
+    hint: Keep the product lookup before publishing.
+  - id: order-processed
+    name: The worker marks the accepted order processed
+    type: http
+    resource: api
+    path: /development/orders/recent/5/3
+    within: 10
+    json:
+      /status: processed
+    hint: Keep the worker's status update and acknowledgment inside the delivery callback.
+  - id: orders-telemetry-export
+    name: Only the accepted request exports a child span and one untagged measurement
+    type: http
+    resource: api
+    path: /development/telemetry/orders
+    json:
+      /accepted: "1"
+      /taggedPoints: "0"
+      /publishSpans: "1"
+      /acceptedRequestParents: "1"
+    hint: Inspect what the real order handler emits, when it emits it, and which names ServiceDefaults subscribes to.
+  - id: publish-span
+    name: The publish span records the destination and quantity
+    type: trace
+    resource: api
+    span: orders.publish
+    attributes:
+      messaging.destination.name: order-placed
+      bazaar.order.quantity: "3"
+    within: 12
+    hint: Record the span attributes for the accepted order on the API's publish span.
+  - id: connected-worker-span
+    name: The worker processes the order under the API's trace
+    type: trace
+    resource: worker
+    resources: [api, worker]
+    span: orders.process
+    attributes:
+      messaging.destination.name: order-placed
+      bazaar.order.quantity: "3"
+    within: 12
+    hint: Inject the publisher's context into the message and use the extracted context as the worker span's parent.
+wrongFails:
+  counts-at-entry: [orders-telemetry-export]
+  meter-not-subscribed: [orders-telemetry-export]
+  missing-headers: [connected-worker-span]
+  ignores-parent: [connected-worker-span]
+  trace-id-tag: [orders-telemetry-export]

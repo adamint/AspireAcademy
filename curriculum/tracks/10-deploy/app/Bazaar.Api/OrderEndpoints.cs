@@ -6,8 +6,12 @@ static class OrderEndpoints
     private const string QueueName = "order-placed";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public static void MapOrderEndpoints(this WebApplication app) =>
+    public static void MapOrderEndpoints(this WebApplication app)
+    {
         app.MapPost("/orders", PlaceOrderAsync);
+        app.MapGet("/orders/{orderId:guid}", async (Guid orderId, OrderStatusStore orders, CancellationToken ct) =>
+            await orders.FindAsync(orderId, ct) is { } order ? Results.Ok(order) : Results.NotFound());
+    }
 
     private static async Task<IResult> PlaceOrderAsync(
         OrderRequest request, ProductStore store, OrderStatusStore orders,

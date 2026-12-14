@@ -1,6 +1,6 @@
 # Bazaar
 
-Bazaar after the basics track: an Aspire app with an AppHost, ServiceDefaults, service discovery and a `store-name` parameter.
+Bazaar starts with the storefront repaired in Operate.
 
 ```bash
 aspire run

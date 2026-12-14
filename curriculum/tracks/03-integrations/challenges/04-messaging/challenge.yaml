@@ -2,22 +2,21 @@ id: integrations-messaging
 title: Accepted is not processed
 order: 4
 xp: 175
-summary: Find why RabbitMQ accepts Bazaar orders but the worker leaves them pending.
+summary: Trace an accepted order to the worker, then prove a duplicate delivery cannot fulfill it twice.
 lesson: 04-messaging
 mode: run
+principles: [at-least-once, idempotency]
 task: |
-  The supplied publisher and worker have a delivery bug. Connect them to RabbitMQ, then find why an accepted order stays `pending`.
+  Wire the API and supplied worker to a RabbitMQ server named `messaging`. Both need a connection and readiness wait; `worker` also needs `catalogdb`. Add RabbitMQ hosting 17.0.1 and include the worker in `Bazaar.slnx`.
 
-  1. Add `Aspire.Hosting.RabbitMQ` (17.0.1) to the AppHost and declare RabbitMQ resource `messaging`. Add `../Bazaar.Worker/Bazaar.Worker.csproj` as project `worker`. Both projects reference and wait for `messaging`; the worker also references and waits for `catalogdb`. Add the worker to `Bazaar.slnx`.
-  2. In `Bazaar.Api/Program.cs`, add `builder.AddRabbitMQClient("messaging")` and register `OrderStatusStore` as a singleton. Call its `InitializeAsync()` before serving requests, like `ProductStore`. Call `app.MapOrderEndpoints()`. The worker's client registrations are supplied.
+  Serve the supplied order endpoint. Invalid orders must still return 400; valid orders return 202 after a confirmed publish. An accepted order must become `processed` through the worker, not during the HTTP request.
 
-  Once `POST /orders` returns 202, follow the publisher in `Bazaar.Api/OrderEndpoints.cs` and the subscription in `Bazaar.Worker/OrderWorker.cs`. Repair delivery so the worker updates the same order to `processed` before acknowledging it. Keep the API's validation and publisher confirm; don't move processing into the request.
-
-  Keep the supplied Development status routes. `aspire-academy check` submits one order for product 2, quantity 3, polls `/development/orders/recent/2/3` for the worker's update, and checks that quantity 0 returns 400.
+  Keep the supplied Development routes. They let you inspect an order and publish its original message again, without creating a second order. After the replay, that row must show two deliveries and one fulfillment. The consumer must acknowledge each delivery after the database write succeeds, including a duplicate.
 hints:
-  - "If 202 comes back but the worker never logs that order ID, check where the message went before looking at the SQL."
-  - "Compare the routing key on `BasicPublishAsync` with the queue passed to `BasicConsumeAsync`. A broker can accept a message in a queue the worker doesn't subscribe to."
-  - 'Make the worker consume `order-placed`. Keep `autoAck: false` and acknowledge only after the status write.'
+  - "A broker confirm doesn't tell you who consumed the message. Once the worker gets it, a SQL commit and a broker acknowledgment still happen separately."
+  - "Compare the queue in `Bazaar.Api/OrderEndpoints.cs` to `Bazaar.Worker/OrderWorker.cs`. Then follow one order ID into the worker's SQL update."
+  - "Use `AddRabbitMQClient` in the API, initialize `OrderStatusStore` before serving, and map `MapOrderEndpoints`. Keep `autoAck: false` on `BasicConsumeAsync`."
+  - "Subscribe to `order-placed`. In the same `UPDATE` that increments `delivery_count`, add `CASE WHEN processed THEN 0 ELSE 1 END` to `fulfillment_count` before setting `processed`."
 docs:
   - title: Set up RabbitMQ in the AppHost
     url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
@@ -35,6 +34,7 @@ checks:
     type: resource
     resource: worker
     kind: project
+    project: Bazaar.Worker/Bazaar.Worker.csproj
     hint: Add Bazaar.Worker to the AppHost with AddDotnetProject.
   - id: api-references-messaging
     name: api references messaging
@@ -96,7 +96,28 @@ checks:
       "/productId": "2"
       "/quantity": "3"
       "/status": processed
+      "/deliveryCount": "1"
+      "/fulfillmentCount": "1"
     hint: Compare the published routing key and the subscribed queue, then check the worker's status write.
+  - id: duplicate-publish-accepted
+    name: RabbitMQ confirms a replay of the same order
+    type: http
+    resource: api
+    method: POST
+    path: /development/orders/recent/2/3/replay
+    status: 202
+    hint: Wait for the worker to finish the original order before replaying it.
+  - id: duplicate-does-not-fulfill-again
+    name: Two deliveries produce one durable fulfillment
+    type: http
+    resource: api
+    path: /development/orders/recent/2/3
+    within: 12
+    json:
+      "/status": processed
+      "/deliveryCount": "2"
+      "/fulfillmentCount": "1"
+    hint: Count both delivery attempts but apply the fulfillment only on the first update of this order ID.
   - id: invalid-order-rejected
     name: The API rejects zero quantity
     type: http
@@ -107,6 +128,7 @@ checks:
     status: 400
     hint: Reject nonpositive quantities before creating an order or publishing a message.
 wrongFails:
-  worker-no-reference: [worker-references-messaging, worker-processes-order]
-  wrong-queue: [worker-processes-order]
-  accept-without-publish: [worker-processes-order]
+  worker-no-reference: [worker-references-messaging, worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again]
+  wrong-queue: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again]
+  accept-without-publish: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again]
+  repeat-fulfillment: [duplicate-does-not-fulfill-again]

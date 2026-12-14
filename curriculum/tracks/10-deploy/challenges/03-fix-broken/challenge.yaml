@@ -4,21 +4,28 @@ order: 3
 xp: 150
 summary: Compare the generated services to find why orders stop processing after publication.
 lesson: 03-fix-broken
-mode: publish
+mode: deploy
+principles: [dev-prod-parity, config-drift, twelve-factor-config]
 task: |
   Incident report: Locally, the API returned `202` for an order and the worker logged `Processed order` with the same ID. In Compose, the API still accepts orders but the worker exits before subscribing, even when the broker is already up.
 
-  Publish to `aspire-output/before` and compare the `api` and `worker` service entries before editing. Find the missing startup input and trace it back to `Bazaar.AppHost`. Fix the release without changing either service, hardcoding an address, changing the existing waits or publishing a new port.
-  Publish to `aspire-output/after`. Identify the relevant line in the diff and explain why it doesn't guarantee broker readiness.
+  Compare the `api` and `worker` service entries in the generated Compose file before editing. Fix the release without editing either service, hardcoding an address, changing the existing waits or publishing a new port.
+
+  Pass `aspire-academy check` against a real local Compose deployment: the storefront must render an existing product under the supplied store name, and a new order must reach `processed`. An HTTP 202 alone doesn't pass.
 hints:
   - "Put the two service environments side by side. Which input is shared in local development but present only on api in the artifact?"
-  - "Bazaar.Worker/Program.cs names the clients it needs. Compare ConnectionStrings__messaging on worker and api, then follow their AppHost wiring."
-  - "Follow WithDeploymentBroker to worker-deployment.json. This release owns the broker in the AppHost; it isn't supplied externally."
+  - "Start with the client registrations in Bazaar.Worker/Program.cs, then follow the matching environment entries back to the AppHost."
+  - "WithDeploymentBroker injects the managed broker connection unless the deployment opts into an external one."
+  - 'Set "Broker": "managed" in Bazaar.AppHost/worker-deployment.json. Preserve the existing waits.'
 docs:
   - title: Aspire deployment overview
     url: https://aspire.dev/deployment/overview/
   - title: Set up RabbitMQ in the AppHost
     url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
+parameters:
+  store-name: Release Market
+  catalog-password: academy-local-catalog-password
+  release-probe: "true"
 checks:
   - id: worker-references-broker
     name: The worker's startup inputs come from the app model
@@ -60,5 +67,34 @@ checks:
     external: true
     present: false
     hint: Service-to-service traffic belongs on the Compose network; check for an added public broker endpoint.
+  - id: deployed-storefront
+    name: The deployed storefront renders an actual catalog product
+    type: http
+    resource: web
+    path: /
+    contains: "Cast iron skillet"
+    within: 25
+    hint: Check the deployed web-to-api connection and the API's startup logs in the test stack.
+  - id: deployed-store-name
+    name: The storefront displays the store name supplied to this deployment
+    type: http
+    resource: web
+    path: /
+    contains: "<h1>Release Market</h1>"
+    hint: The release setting should reach Store__Name, not be replaced by a value baked into the image.
+  - id: deployed-order-processed
+    name: A new order is accepted and durably recorded as processed through the storefront
+    type: http
+    resource: web
+    method: POST
+    path: /academy/release-check/orders
+    body: '{"productId":5,"quantity":7}'
+    status: 200
+    json:
+      /productId: "5"
+      /quantity: "7"
+      /status: processed
+    hint: If the API accepted the order but it never became processed, compare the deployed worker's settings and logs with the API's settings.
 wrongFails:
-  local-broker-address: [worker-gets-broker-connection]
+  local-broker-address: [deployed-order-processed]
+  worker-writes-to-wrong-database: [deployed-order-processed]
