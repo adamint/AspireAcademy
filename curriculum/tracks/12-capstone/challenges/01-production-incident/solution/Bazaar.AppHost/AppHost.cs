@@ -19,7 +19,6 @@ var api = builder.AddDotnetProject("api", "../Bazaar.Api/Bazaar.Api.csproj")
     .WithReference(cache)
     .WaitFor(cache)
     .WithReference(messaging)
-    .WaitFor(messaging)
     .WithReference(supplier);
 
 builder.AddDotnetProject("web", "../Bazaar.Web/Bazaar.Web.csproj")

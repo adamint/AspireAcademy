@@ -14,7 +14,10 @@ public sealed class ModelTests(ModelFixture fixture) : IClassFixture<ModelFixtur
         var result = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(4, result.GetProperty("productIds")[0].GetInt32());
         var stats = await StatsAsync();
-        Assert.Contains("PRODUCT 4: Brass desk lamp", stats.GetProperty("attempts")[0].GetProperty("context").GetString());
+        var context = stats.GetProperty("attempts")[0].GetProperty("context");
+        Assert.Equal(JsonValueKind.Object, context.ValueKind);
+        Assert.Equal(4, context.GetProperty("id").GetInt32());
+        Assert.Equal("Brass desk lamp", context.GetProperty("name").GetString());
     }
 
     [Fact]

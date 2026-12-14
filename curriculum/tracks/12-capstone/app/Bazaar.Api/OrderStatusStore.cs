@@ -18,30 +18,14 @@ sealed class OrderStatusStore(NpgsqlDataSource dataSource)
         await command.ExecuteNonQueryAsync();
     }
 
-    public async Task<bool> TryInsertAsync(Guid orderId, int productId, int quantity, int? pendingLimit, CancellationToken ct)
+    public async Task InsertAsync(Guid orderId, int productId, int quantity, CancellationToken ct)
     {
-        await using var connection = await dataSource.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
-        if (pendingLimit is { } limit)
-        {
-            // Serialize admission across API replicas. Release the lock before talking to the broker.
-            await using var gate = new NpgsqlCommand("LOCK TABLE order_status IN SHARE ROW EXCLUSIVE MODE", connection, transaction);
-            await gate.ExecuteNonQueryAsync(ct);
-            await using var count = new NpgsqlCommand("SELECT count(*) FROM order_status WHERE NOT processed", connection, transaction);
-            if ((long)(await count.ExecuteScalarAsync(ct))! >= limit)
-            {
-                return false;
-            }
-        }
-
-        await using var command = new NpgsqlCommand(
-            "INSERT INTO order_status (order_id, product_id, quantity) VALUES ($1, $2, $3)", connection, transaction);
+        await using var command = dataSource.CreateCommand(
+            "INSERT INTO order_status (order_id, product_id, quantity) VALUES ($1, $2, $3)");
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = orderId });
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = productId });
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = quantity });
         await command.ExecuteNonQueryAsync(ct);
-        await transaction.CommitAsync(ct);
-        return true;
     }
 
     public async Task<OrderStatus?> FindAsync(Guid orderId, CancellationToken ct)

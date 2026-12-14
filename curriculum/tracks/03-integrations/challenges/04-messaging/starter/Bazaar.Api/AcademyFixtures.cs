@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
+using Npgsql;
 using RabbitMQ.Client;
 
 static class AcademyFixtures
@@ -36,6 +37,35 @@ static class AcademyFixtures
             int productId, int quantity, [FromServices] OrderStatusStore orders, CancellationToken ct) =>
             await orders.FindLatestAsync(productId, quantity, ct) is { } order ? Results.Ok(order) : Results.NotFound());
         app.MapPost("/development/orders/recent/{productId:int}/{quantity:int}/replay", ReplayOrderAsync);
+        app.MapPost("/development/orders/write-fault", ArmOrderWriteFaultAsync);
+        app.MapGet("/development/orders/write-fault", async ([FromServices] NpgsqlDataSource dataSource, CancellationToken ct) =>
+        {
+            await using var command = dataSource.CreateCommand("SELECT is_called FROM academy_order_write_attempts");
+            return Results.Ok(new { observed = (bool)(await command.ExecuteScalarAsync(ct))! });
+        });
+    }
+
+    private static async Task<IResult> ArmOrderWriteFaultAsync([FromServices] NpgsqlDataSource dataSource, CancellationToken ct)
+    {
+        // A sequence advance survives the failed transaction, so the broker retry can succeed.
+        await using var command = dataSource.CreateCommand("""
+            CREATE SEQUENCE IF NOT EXISTS academy_order_write_attempts;
+            ALTER SEQUENCE academy_order_write_attempts RESTART WITH 1;
+            CREATE OR REPLACE FUNCTION academy_fail_first_order_write() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('academy_order_write_attempts') = 1 THEN
+                        RAISE EXCEPTION 'Academy: injected order write failure' USING ERRCODE = '40001';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+            CREATE OR REPLACE TRIGGER academy_order_write_fault
+                BEFORE UPDATE OF delivery_count ON order_status
+                FOR EACH ROW EXECUTE FUNCTION academy_fail_first_order_write();
+            """);
+        await command.ExecuteNonQueryAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> ReplayOrderAsync(int productId, int quantity,

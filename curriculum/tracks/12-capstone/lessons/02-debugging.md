@@ -23,4 +23,4 @@ Nothing about whether either reservation was applied. A timeout describes the ca
 
 If a resource never starts, compare `aspire describe` to its [console logs](https://aspire.dev/reference/cli/commands/aspire-logs/). If it started and later stopped serving, compare the liveness and readiness probes while the dependency is still down. Don't infer either result from a single green resource row. The owning lessons cover [health and waits](/tracks/basics/03-service-defaults/), [data and messaging](/tracks/integrations/), and [supplier resilience](/tracks/resilience/).
 
-Rerun the same request after the fix, then inject the opposite condition: restore the supplier or bring the worker back. Keep the pre-fix failure and post-fix recovery evidence next to each other before running `aspire-academy check`.
+Rerun the same request after the fix, then restore the supplier, worker, or broker and watch for recovery. Keep the pre-fix failure and post-fix recovery evidence next to each other. [Restore the resources you stopped and stop the AppHost](/tracks/capstone/01-incident/) before running `aspire-academy check`.

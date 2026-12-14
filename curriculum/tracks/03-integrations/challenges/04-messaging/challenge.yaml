@@ -12,11 +12,13 @@ task: |
   Serve the supplied order endpoint. Invalid orders must still return 400; valid orders return 202 after a confirmed publish. An accepted order must become `processed` through the worker, not during the HTTP request.
 
   Keep the supplied Development routes. They let you inspect an order and publish its original message again, without creating a second order. After the replay, that row must show two deliveries and one fulfillment. The consumer must acknowledge each delivery after the database write succeeds, including a duplicate.
+
+  A separate order gets a one-shot PostgreSQL serialization failure on its first fulfillment write. The consumer must let RabbitMQ redeliver the unacknowledged message once; only the second attempt should commit a fulfillment.
 hints:
   - "A broker confirm doesn't tell you who consumed the message. Once the worker gets it, a SQL commit and a broker acknowledgment still happen separately."
   - "Compare the queue in `Bazaar.Api/OrderEndpoints.cs` to `Bazaar.Worker/OrderWorker.cs`. Then follow one order ID into the worker's SQL update."
   - "Use `AddRabbitMQClient` in the API, initialize `OrderStatusStore` before serving, and map `MapOrderEndpoints`. Keep `autoAck: false` on `BasicConsumeAsync`."
-  - "Subscribe to `order-placed`. In the same `UPDATE` that increments `delivery_count`, add `CASE WHEN processed THEN 0 ELSE 1 END` to `fulfillment_count` before setting `processed`."
+  - "Subscribe to `order-placed` and guard the fulfillment increment with `CASE WHEN processed THEN 0 ELSE 1 END`. Catch `PostgresException` with `PostgresErrorCodes.SerializationFailure`, then call `BasicNackAsync` with `requeue: !delivery.Redelivered` and return without acknowledging."
 docs:
   - title: Set up RabbitMQ in the AppHost
     url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
@@ -127,8 +129,46 @@ checks:
     body: '{"productId":2,"quantity":0}'
     status: 400
     hint: Reject nonpositive quantities before creating an order or publishing a message.
+  - id: order-write-fault-armed
+    name: PostgreSQL will reject the next worker update once
+    type: http
+    resource: api
+    method: POST
+    path: /development/orders/write-fault
+    status: 204
+    hint: Keep the supplied Development-only fixture mapped.
+  - id: faulted-order-accepted
+    name: The API accepts a new order with the write fault armed
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":3,"quantity":7}'
+    status: 202
+    hint: Publishing an order should not wait for its fulfillment.
+  - id: order-write-fault-observed
+    name: The worker hit the injected database failure
+    type: http
+    resource: api
+    path: /development/orders/write-fault
+    within: 8
+    json:
+      "/observed": "true"
+    hint: The next real worker update must reach PostgreSQL and hit the supplied one-shot trigger.
+  - id: faulted-order-recovered
+    name: RabbitMQ redelivers after a failed write and the worker fulfills once
+    type: http
+    resource: api
+    path: /development/orders/recent/3/7
+    within: 12
+    json:
+      "/status": processed
+      "/deliveryCount": "1"
+      "/fulfillmentCount": "1"
+    hint: Do not acknowledge before commit. Negatively acknowledge the failed write so RabbitMQ can redeliver it.
 wrongFails:
-  worker-no-reference: [worker-references-messaging, worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again]
-  wrong-queue: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again]
-  accept-without-publish: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again]
+  worker-no-reference: [worker-references-messaging]
+  wrong-queue: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again, order-write-fault-observed, faulted-order-recovered]
+  accept-without-publish: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again, order-write-fault-observed, faulted-order-recovered]
   repeat-fulfillment: [duplicate-does-not-fulfill-again]
+  ack-before-commit: [faulted-order-recovered]

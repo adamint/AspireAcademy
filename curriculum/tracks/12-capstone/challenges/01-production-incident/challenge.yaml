@@ -7,7 +7,7 @@ lesson: 01-incident
 mode: run
 principles: [partial-failure, timeouts, retries-backoff-jitter, circuit-breaking, idempotency, at-least-once, backpressure, cache-staleness, trace-propagation, startup-vs-runtime, health-vs-readiness]
 task: |
-  Bazaar's first on-call shift is yours. Keep the existing resource names, routes and Development fixtures. Diagnose the eight incident reports, then fix them without taking the storefront, cache or worker out of the system.
+  Bazaar's first on-call shift is yours. Keep the existing resource names, routes and Development fixtures. Diagnose the nine incident reports, then fix them without taking the storefront, cache or worker out of the system.
 
   1. Stock takes over three seconds when the supplier stalls. `GET /catalog/stock` must return 503 in under two seconds with `{"availability":"unknown","stock":null}`. The storefront must still list products.
   2. A brief supplier outage loses reads. If the first two stock calls fail, one stock lookup must recover within two seconds and at most three upstream attempts. Wait at least 100 ms before the first retry and at least 15% longer before the second. During a sustained outage, stock lookups must stop hitting the supplier after three failed lookups and recover within 12 seconds of restoration. A reservation that may have committed upstream must return 503 `{"reservation":"unknown"}` without making a second reservation.
@@ -17,9 +17,10 @@ task: |
   6. Dispatch can start before its database tables exist. The AppHost must not start `worker` until `migrations` has finished successfully.
   7. Bazaar says it can serve catalog traffic while Postgres is off. `/alive` must still return 200; `/health` must return 503, and Aspire must probe `/health`.
   8. With dispatch stopped, Bazaar keeps accepting work. Accept the first two pending orders; reject a third with 429, `Retry-After` and `{"error":"dispatch-backlog"}` without leaving it pending. The accepted work must dispatch after the worker starts again. Then admit new orders.
+  9. An order placed while RabbitMQ is down can get stuck. Accept it with 202 while the broker is offline. Once RabbitMQ starts again, the same order must dispatch once within 15 seconds, without another request to place or replay it.
 hints:
   - "Reproduce one symptom in isolation. Compare the client's outcome to the supplier's attempt counts, and compare what the broker accepted to what Postgres recorded."
-  - "Follow `SupplierClients.cs`, `StockBudget.cs` and `OrderEndpoints.cs` for requests; follow `Dispatch.cs` and `TraceHeaders.cs` for deliveries. Check `PriceEndpoints.cs`, `CatalogHealth.cs` and `AppHost.cs` against the operator-visible symptoms."
+  - "Follow `SupplierClients.cs`, `SupplierEndpoints.cs` and `OrderEndpoints.cs` for requests; follow `Dispatch.cs` and `TraceHeaders.cs` for deliveries. Check `PriceEndpoints.cs`, `CatalogHealth.cs` and `AppHost.cs` against the operator-visible symptoms."
   - "Check the owning lessons for HTTP resilience policies and cancellation, RabbitMQ acknowledgment, W3C propagation, output-cache tags, and `WaitForCompletion`."
   - "For any fix still stuck, prove its boundary: `CancelAfter` on the stock budget, `TraceContextPropagator.Inject` before publish, `EvictByTagAsync` after a successful write, or `WaitForCompletion(migrations)` on the worker."
 docs:
@@ -299,14 +300,29 @@ checks:
     method: POST
     body: '{"productId":2,"quantity":7}'
     status: 202
+  - {id: new-order-drains, name: "Fresh work dispatches before the broker outage", type: http, resource: api, path: /development/orders/recent/2/7, status: 200, within: 8, json: {"/status": processed, "/dispatches": "1"}}
+  - {id: broker-stopped, name: "Stop RabbitMQ without stopping the API or worker", type: invoke, resource: messaging, command: resource-stop, within: 20}
+  - id: accepts-without-broker
+    name: An order is accepted while RabbitMQ is offline
+    type: http
+    resource: api
+    path: /orders
+    method: POST
+    body: '{"productId":2,"quantity":8}'
+    status: 202
+  - {id: pending-without-broker, name: "The order is pending while RabbitMQ is offline", type: http, resource: api, path: /development/orders/recent/2/8, status: 200, json: {"/status": pending, "/dispatches": "0"}}
+  - {id: broker-started, name: "Bring RabbitMQ back", type: invoke, resource: messaging, command: resource-start, within: 25}
+  - {id: broker-outage-order-drains, name: "The original order dispatches once after RabbitMQ returns", type: http, resource: api, path: /development/orders/recent/2/8, status: 200, within: 15, json: {"/status": processed, "/dispatches": "1"}}
   - {id: database-stopped, name: "Remove the database while the API is still running", type: invoke, resource: postgres, command: resource-stop, within: 25}
   - {id: api-lives, name: "API liveness stays up without the database", type: http, resource: web, path: /diagnostics/catalog/alive, status: 200}
   - {id: api-not-ready, name: "Catalog readiness fails without the database", type: http, resource: web, path: /diagnostics/catalog/health, status: 503, within: 10}
 wrongFails:
+  lost-publish: [broker-outage-order-drains]
   no-budget: [stock-deadline]
   no-breaker: [circuit-cuts-traffic]
   retries-writes: [write-not-replayed]
-  running-is-ready: [worker-after-schema, probe-readiness, api-not-ready]
+  process-is-ready: [api-not-ready]
+  running-is-ready: [worker-after-schema, probe-readiness]
   stale-catalog: [cache-fresh]
   unbounded-backlog: [backlog-bounded, rejected-not-persisted]
   unlinked-traces: [trace-spans-queue]

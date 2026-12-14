@@ -5,7 +5,7 @@ xp: 20
 challenge: ai-model-evaluation
 ---
 
-Test what fails when the model gets no retrieved context. A correct citation in the HTTP response isn't proof: the API could construct it from Qdrant and still send a bare question to chat. The fake observes the model request independently. Assert that the response ID and the record the fake saw agree.
+Test what fails when the model gets no retrieved context. A correct citation in the HTTP response isn't proof: the API could construct it from Qdrant and still send a bare question to chat. The fake records the catalog data from the user message at `attempts[0].context`. Assert that the response ID and the record the fake saw agree.
 
 Use the supplied AppHost fixture rather than testing against a paid model or stubbing `IChatClient` in the API process. You want the real connection, adapter serialization, retry timing and Qdrant search. Drive `/faults` before the API request; a green happy-path test won't tell you that the no-retry mutant is broken. Use distinct queries so tests don't accidentally hit an answer cached by a previous test.
 

@@ -28,7 +28,21 @@ sealed class OrderWorker(IConnection connection, NpgsqlDataSource dataSource, IL
             command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = order.OrderId });
             command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = order.ProductId });
             command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = order.Quantity });
-            if (await command.ExecuteNonQueryAsync(delivery.CancellationToken) != 1)
+            int rows;
+            try
+            {
+                rows = await command.ExecuteNonQueryAsync(delivery.CancellationToken);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure)
+            {
+                logger.LogWarning(ex, "Transient write failure for order {OrderId}; redelivered: {Redelivered}",
+                    order.OrderId, delivery.Redelivered);
+                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: !delivery.Redelivered,
+                    cancellationToken: delivery.CancellationToken);
+                return;
+            }
+
+            if (rows != 1)
             {
                 throw new InvalidOperationException($"Order {order.OrderId} has no matching status row.");
             }

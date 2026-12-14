@@ -13,6 +13,9 @@ Run `aspire start --isolated` from the capstone workspace with Docker up. `web` 
 - `POST /orders` accepts `{"productId":2,"quantity":3}`. Read `/development/orders/recent/2/3` before and after `POST /development/orders/replay/2/3`. The replay republishes the same business ID; it does not create a second order.
 - Use `PUT /products/2/price` with `{"price":53.75}` after warming `GET /products`. Measure the first read after the write, not the read after restarting the API.
 - Run `aspire resource worker stop`, test order acceptance, then run `aspire resource worker start`. Use the same [resource commands](https://aspire.dev/reference/cli/commands/aspire-resource/) on `postgres`; compare `web`'s `/diagnostics/catalog/alive` and `/diagnostics/catalog/health` while Postgres is off.
+- Run `aspire resource messaging stop` and place an order. Run `aspire resource messaging start` and look for that order's dispatch without placing or replaying it again.
+
+An order can be in Postgres even though RabbitMQ never received it. A transactional outbox saves the order and the intent to publish in the same commit, so a relay can pick up unsent work after RabbitMQ returns. If the relay publishes and then crashes before marking the message sent, it can publish again. The consumer still has to handle duplicates. See [Publish and consume messages](/tracks/integrations/04-messaging/).
 
 <div class="predict">
 
@@ -25,4 +28,6 @@ Only that the API accepted it. Check the order row and the worker trace to estab
 </details>
 </div>
 
-Pick one report, reproduce it, and record what would falsify your diagnosis. If the evidence conflicts, use [Follow the failing request](/tracks/capstone/02-debugging/). Then run `aspire-academy check` against your fixes.
+Pick one report, reproduce it, and record what would falsify your diagnosis. If the evidence conflicts, use [Follow the failing request](/tracks/capstone/02-debugging/).
+
+Before grading, start any resources you stopped with `aspire resource <name> start` (`worker`, `messaging`, or `postgres`) and reset the supplier to `none`. From the capstone workspace, run `aspire stop`, then `aspire-academy check`. The grader starts its own run.

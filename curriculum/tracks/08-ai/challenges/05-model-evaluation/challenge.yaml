@@ -9,8 +9,9 @@ task: |
   Write integration tests in the supplied `Bazaar.ModelTests` project. Run the existing AppHost through `ModelFixture`.
 
   Assert that a catalog question returns a real retrieved product ID and the fake sees the matching record in
-  the model input. Configure one 429 and prove the same request succeeds after exactly one delayed retry, without
-  re-embedding. With two uncached requests held by the model, prove a third cold request gets 429 and Retry-After.
+  the model's user message (`attempts[0].context` in the fixture stats). Configure one 429 and prove the same
+  request succeeds after exactly one delayed retry, without re-embedding. With two uncached requests held by
+  the model, prove a third cold request gets 429 and Retry-After.
   Drive the actual API and check the fake's observations; don't compare generated prose or change the app.
 hints:
   - An HTTP 200 with a citation doesn't tell you what was passed to chat. A 200 on an unfaulted request doesn't test retry.

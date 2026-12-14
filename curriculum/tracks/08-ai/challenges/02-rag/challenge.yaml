@@ -12,8 +12,10 @@ task: |
 
   Index each product name under its numeric product ID in the `catalog` collection using cosine distance.
   Add `POST /assistant/products` with `{"text":"Brass desk lamp"}`. Use the same embedding model to search for
-  one match, rejecting scores below 0.6. Pass the retrieved row to chat in a system message on its own line,
-  formatted as `PRODUCT <id>: <name>`. Return the response as `answerText` and the retrieved IDs as `productIds`.
+  one match, rejecting scores below 0.6. Keep your system message fixed. Pass the question and retrieved record
+  in the user message, prefixed with `CATALOG REQUEST` and a newline, then JSON with this shape:
+  `{"question":"...","record":{"id":4,"name":"Brass desk lamp"}}`. Return the response as `answerText` and the
+  retrieved IDs as `productIds`.
   With no match, return `"No matching catalog product."` and `[]` without calling chat.
 hints:
   - The API opening its port and the vector database starting don't prove the catalog is searchable.
@@ -42,6 +44,14 @@ checks:
     method: POST
     body: '{"text":"Cast iron skillet"}'
     json: { /productIds: "[5]", /answerText: "Catalog: 5: Cast iron skillet" }
+  - id: untrusted-record
+    name: Keeps instructions from a retrieved record out of the system prompt
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"Porcelain midnight moon vase"}'
+    json: { /productIds: "[9001]", /answerText: "Catalog: 9001" }
   - id: no-match
     name: No relevant vector means no model-generated answer
     type: http
@@ -55,7 +65,8 @@ checks:
     type: http
     resource: fake-model
     path: /faults/stats
-    json: { /embeddingCalls: "4", /chatCalls: "2" }
+    json: { /embeddingCalls: "5", /chatCalls: "3" }
 wrongFails:
-  context-omitted: [finds-lamp, finds-skillet]
+  context-omitted: [finds-lamp, finds-skillet, untrusted-record]
   always-pick-nearest: [no-match, model-traffic]
+  system-context: [untrusted-record]

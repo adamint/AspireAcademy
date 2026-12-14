@@ -8,4 +8,4 @@ The development probes on `web` (`/diagnostics/catalog/alive` and `/diagnostics/
 
 See `Bazaar.Supplier/README.md` for the fault controls. Reset the supplier to `none` after an experiment. The development order inspection and replay routes are supplied by the Academy; don't edit them.
 
-This lab covers dispatch after acceptance. It doesn't make the API's database insert and broker publish atomic; the production version would need a way to reconcile a lost publisher confirmation or an unpublished order.
+The starter writes the order and publishes its message in separate steps. In the incident lab, test what happens to that order when the broker is offline and after it comes back.

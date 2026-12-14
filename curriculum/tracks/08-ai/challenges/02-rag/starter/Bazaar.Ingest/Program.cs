@@ -12,7 +12,9 @@ using var host = builder.Build();
 await host.StartAsync();
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var ct = deadline.Token;
-var store = new ProductStore(host.Services.GetRequiredService<Npgsql.NpgsqlDataSource>());
+var dataSource = host.Services.GetRequiredService<Npgsql.NpgsqlDataSource>();
+await AcademyFixtures.SeedUntrustedRecordAsync(dataSource, ct);
+var store = new ProductStore(dataSource);
 var products = await store.ListAsync(ct);
 await CatalogIndex.WriteAsync(
     host.Services.GetRequiredService<QdrantClient>(),

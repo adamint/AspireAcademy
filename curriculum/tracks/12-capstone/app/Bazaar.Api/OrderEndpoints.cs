@@ -12,7 +12,7 @@ static class OrderEndpoints
 
     private static async Task<IResult> PlaceOrderAsync(
         OrderRequest request, ProductStore store, OrderStatusStore orders,
-        IConnection connection, HttpResponse response, CancellationToken cancellationToken)
+        IConnection connection, CancellationToken cancellationToken)
     {
         if (request.ProductId <= 0 || request.Quantity <= 0)
         {
@@ -25,11 +25,7 @@ static class OrderEndpoints
         }
 
         var order = new OrderPlaced(Guid.NewGuid(), request.ProductId, request.Quantity);
-        if (!await orders.TryInsertAsync(order.OrderId, order.ProductId, order.Quantity, Admission.PendingLimit, cancellationToken))
-        {
-            response.Headers.RetryAfter = "2";
-            return Results.Json(new { error = "dispatch-backlog" }, statusCode: 429);
-        }
+        await orders.InsertAsync(order.OrderId, order.ProductId, order.Quantity, cancellationToken);
         await PublishAsync(connection, order, cancellationToken);
 
         return Results.Accepted(value: order);

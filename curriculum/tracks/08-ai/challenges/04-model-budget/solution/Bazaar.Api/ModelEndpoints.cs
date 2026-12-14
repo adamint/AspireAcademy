@@ -1,5 +1,4 @@
 using Microsoft.Extensions.AI;
-using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using System.ClientModel.Primitives;
 
@@ -9,15 +8,14 @@ static class ModelEndpoints
     {
         const string modelTelemetry = "Bazaar.Model";
         builder.Services.AddOpenTelemetry()
-            .WithTracing(tracing => tracing.AddSource(modelTelemetry))
-            .WithMetrics(metrics => metrics.AddMeter(modelTelemetry));
+            .WithTracing(tracing => tracing.AddSource(modelTelemetry));
 
         builder.AddOpenAIClient("chat", settings =>
         {
             settings.DisableTracing = true;
             settings.DisableMetrics = true;
         }, configureOptions: options => options.RetryPolicy = new ClientRetryPolicy(0))
-            .AddChatClient().UseOpenTelemetry(sourceName: modelTelemetry);
+            .AddChatClient().UseOpenTelemetry(sourceName: modelTelemetry, configure: client => client.EnableSensitiveData = false);
     }
 
     public static void MapModelEndpoints(this WebApplication app) =>

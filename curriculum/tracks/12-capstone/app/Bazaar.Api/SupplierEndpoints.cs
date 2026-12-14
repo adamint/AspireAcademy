@@ -4,11 +4,9 @@ static class SupplierEndpoints
     {
         app.MapGet("/catalog/stock", async (IHttpClientFactory clients, CancellationToken ct) =>
         {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(StockBudget.Duration);
             try
             {
-                var stock = await clients.CreateClient("stock").GetFromJsonAsync<Stock>("/stock", budget.Token);
+                var stock = await clients.CreateClient("stock").GetFromJsonAsync<Stock>("/stock", ct);
                 return Results.Ok(new { availability = "live", stock });
             }
             catch (Exception ex) when (IsSupplierFailure(ex, ct))
