@@ -17,7 +17,7 @@ hints:
   - "What does 202 prove if the worker has stopped? What would prove the order survived?"
   - "Change startup in `BazaarFixture.cs`; exercise the outage through the `api` and `web` clients, and put the restart in `finally`."
   - "Pass AppHost arguments to `DistributedApplicationTestingBuilder`. The supplied `WorkerControl` runs the Aspire commands and waits for their resource states."
-  - "Use `--Parameters:store-name=Harbor Market` as one argument. Poll `GET /development/orders/{orderId}` with a cancellation token; retry only `pending`."
+  - "Use `--Parameters:store-name=Harbor Market` as one argument. Give each status request a timeout, retry only `pending`, and assert the last status after polling."
 docs:
   - title: Access resources in tests
     url: https://aspire.dev/testing/accessing-resources/

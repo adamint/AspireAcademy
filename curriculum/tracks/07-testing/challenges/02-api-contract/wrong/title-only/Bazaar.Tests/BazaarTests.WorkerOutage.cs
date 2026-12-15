@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using Aspire.Hosting.Testing;
@@ -31,25 +32,28 @@ public sealed partial class BazaarTests
             await WorkerControl.StartAsync(fixture.App);
         }
 
-        using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        try
+        var recovery = Stopwatch.StartNew();
+        var budget = TimeSpan.FromSeconds(15);
+        var interval = TimeSpan.FromMilliseconds(250);
+        var status = "pending";
+        while (recovery.Elapsed < budget)
         {
-            while (true)
+            using var read = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            status = await ReadStatusAsync(api, orderId, read.Token);
+            if (status == "processed")
             {
-                var status = await ReadStatusAsync(api, orderId, recovery.Token);
-                if (status == "processed")
-                {
-                    return;
-                }
+                break;
+            }
 
-                Assert.Equal("pending", status);
-                await Task.Delay(TimeSpan.FromMilliseconds(250), recovery.Token);
+            Assert.Equal("pending", status);
+            var remaining = budget - recovery.Elapsed;
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining < interval ? remaining : interval);
             }
         }
-        catch (OperationCanceledException) when (recovery.IsCancellationRequested)
-        {
-            Assert.Fail($"Order {orderId} didn't become processed within 20 seconds of restarting the worker.");
-        }
+
+        Assert.Equal("processed", status);
     }
 
     private static async Task<string> ReadStatusAsync(HttpClient api, Guid orderId, CancellationToken ct)

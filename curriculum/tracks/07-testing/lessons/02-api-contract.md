@@ -26,7 +26,9 @@ No. The API can write the pending row and return 202 without publishing a messag
 </details>
 </div>
 
-**Deterministic tests:** Control when the worker is down, not how long RabbitMQ takes to deliver. After restart, poll the order by its returned ID with a deadline. Retry only `pending`: a 404 or a different order ID is a failure, not another reason to wait. Restart the worker in `finally` so a failed assertion doesn't contaminate the shared fixture.
+**Deterministic tests:** Control when the worker is down, not how long RabbitMQ takes to deliver. After restart, poll by order ID with a deadline. Retry only `pending`: a 404 or a different order ID is a failure, not another reason to wait. When polling ends, assert that the last status was `processed`. Give each HTTP request its own timeout so a connection problem doesn't look like an order that stayed pending.
+
+Restart the worker in `finally` so a failed assertion doesn't contaminate the shared fixture.
 
 ## Override the test input
 
