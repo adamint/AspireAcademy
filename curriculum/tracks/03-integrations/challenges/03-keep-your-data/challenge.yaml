@@ -8,7 +8,7 @@ mode: run
 principles: [backing-services, disposability]
 task: |
   Give the `postgres` server a writable named volume at the data mount for its PostgreSQL 18 image. The replacement container must be able to reuse the same volume. Don't persist Redis's response data in a named volume; it can rebuild the product list from PostgreSQL.
-  `aspire-academy check` inspects the mounts, edits a catalog price, and restarts PostgreSQL. The uncached detail route must still return the edited price. It uses scratch storage, not your workspace's data. pgweb is optional.
+  `dotnet .academy/academy.cs check` inspects the mounts, edits a catalog price, and restarts PostgreSQL. The uncached detail route must still return the edited price. It uses scratch storage, not your workspace's data. pgweb is optional.
 hints:
   - "Which resource owns the container filesystem? A logical database inside it doesn't own a mount."
   - "Look at the `AddPostgres` call in `Bazaar.AppHost/AppHost.cs`, not `AddDatabase`."

@@ -30,4 +30,4 @@ Starting the AppHost doesn't mean the storefront is ready. Bound the readiness w
 
 ## Try it
 
-Run `aspire-academy check`. If both Bazaar and the copy with a missing product pass, look at what your assertion actually reads.
+Run `dotnet .academy/academy.cs check`. If both Bazaar and the copy with a missing product pass, look at what your assertion actually reads.

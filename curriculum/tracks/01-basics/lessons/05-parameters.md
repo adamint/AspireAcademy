@@ -22,4 +22,4 @@ For a password, declare a [secret parameter](https://aspire.dev/fundamentals/ext
 </details>
 </div>
 
-Run `aspire-academy check`. It overrides the store name with one containing `&` and checks the heading, not just the browser tab title.
+Run `dotnet .academy/academy.cs check`. It overrides the store name with one containing `&` and checks the heading, not just the browser tab title.

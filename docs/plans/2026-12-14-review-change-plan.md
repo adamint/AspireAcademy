@@ -88,6 +88,7 @@ These change scope, so I didn't fold them into must/should:
   - In the run, installing from a local nupkg took 0.7s and `list`, `start`, `task`, `hint` and `status` took 0.2-0.4s each, so the tool itself is fast once it's installed.
 - Change: Publish 0.1.0. In the release workflow, require green CI on the tagged commit, then install the built `.nupkg` into an empty tool path and smoke test `list`, `start` and the first `check`, plus the MCP initialize step, before pushing. Show "tested with Aspire 17.0.1" on the site.
 - Effort: M. **Needs Adam:** a nuget.org API key, added as the `NUGET_API_KEY` repo secret.
+- **Resolved by removal:** Adam doesn't want learners to install a .NET tool. The grader now ships as source in the `workspace` branch (`dotnet .academy/academy.cs <command>`), so there's no NuGet package, no `release-tool` workflow and no `NUGET_API_KEY` to add.
 
 ### M2. Put start, edit, check in that order on every lesson
 - Found by: 3/3

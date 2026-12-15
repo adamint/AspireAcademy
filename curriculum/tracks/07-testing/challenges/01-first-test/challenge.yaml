@@ -11,7 +11,7 @@ task: |
 
   Share one AppHost through a `BazaarFixture` class fixture. Accept AppHost arguments, wait for `web` with a deadline, and dispose the app on both success and failure. In the `BazaarTests` partial class, prove that GET `/` shows `Walnut desk organizer`.
 
-  With Docker running, run `aspire-academy check`.
+  With Docker running, run `dotnet .academy/academy.cs check`.
 hints:
   - "Would your test fail if the page still loaded but the product was missing?"
   - "Change the mount in `Bazaar.AppHost/AppHost.cs`, and inspect it in `Bazaar.Tests/BazaarFixture.cs` before startup."

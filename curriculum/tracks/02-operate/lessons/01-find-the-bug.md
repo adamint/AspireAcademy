@@ -5,7 +5,7 @@ xp: 20
 challenge: find-the-bug
 ---
 
-Run `aspire start` in the workspace. Open `web` from [Resources](https://aspire.dev/dashboard/explore/) or use the URL from `aspire describe web`. Request `GET /`: the storefront returns 502 while both services show healthy. Don't restart either service yet. You'd be taking a new sample without explaining the one you have.
+Run `aspire start` in `operate/`. Open `web` from [Resources](https://aspire.dev/dashboard/explore/) or use the URL from `aspire describe web`. Request `GET /`: the storefront returns 502 while both services show healthy. Don't restart either service yet. You'd be taking a new sample without explaining the one you have.
 
 <div class="predict">
 
@@ -24,4 +24,4 @@ Open the structured logs for that trace and check the warning's path and status 
 
 Partial failure is normal: `web` can answer while the catalog operation fails. Bazaar can't show current prices without the catalog, so a failed catalog request must stay a visible failure. Returning `200` with old prices or an empty list would tell the caller something the storefront doesn't know.
 
-Fix the caller. Stop the AppHost with `aspire stop`, start it again to load the edit, and make the same request. Compare the new trace with the old one: the same two services should now agree on the catalog route. Stop the manual run and run `aspire-academy check`; it changes a price and then forces a catalog 503.
+Fix the caller. Stop the AppHost with `aspire stop`, start it again to load the edit, and make the same request. Compare the new trace with the old one: the same two services should now agree on the catalog route. Stop the manual run and run `dotnet .academy/academy.cs check`; it changes a price and then forces a catalog 503.

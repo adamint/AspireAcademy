@@ -20,4 +20,4 @@ Nothing forwards it unless the production host or gateway has a rule for that pa
 </details>
 </div>
 
-Run `aspire-academy check`. It changes a price and reads it through both storefront paths. This checks the client-facing route locally, not the production ingress.
+Run `dotnet .academy/academy.cs check`. It changes a price and reads it through both storefront paths. This checks the client-facing route locally, not the production ingress.

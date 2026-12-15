@@ -24,4 +24,4 @@ The oldest waiting job can be evicted to make room. Its caller got an acceptance
 </details>
 </div>
 
-Run `aspire-academy check`. Make sure the burst gets fast rejections and the three accepted reports actually finish. Either assertion on its own misses a different class of bug.
+Run `dotnet .academy/academy.cs check`. Make sure the burst gets fast rejections and the three accepted reports actually finish. Either assertion on its own misses a different class of bug.

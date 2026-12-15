@@ -30,11 +30,11 @@ It proved the fixture served its health route, not that the API received the cur
 
 The grader checks wiring, telemetry, resilience, and how Bazaar handles fake responses. It doesn't judge model quality. Aspire Academy's server makes no model calls; only your local app talks to the fixture. For coding agents and Aspire MCP, use [Building with AI](/tracks/operate/03-building-with-ai/).
 
-Run `aspire-academy check` before changing providers. Don't put real credentials in a graded workspace.
+Run `dotnet .academy/academy.cs check` before changing providers. Don't put real credentials in a graded folder.
 
 ### Elective: run Ollama locally
 
-Use a separate copy of the workspace. This downloads an Ollama image and model weights; neither is needed for grading.
+Use a separate copy of `ai/`. This downloads an Ollama image and model weights; neither is needed for grading.
 
 ```bash
 dotnet add Bazaar.AppHost/Bazaar.AppHost.csproj package CommunityToolkit.Aspire.Hosting.Ollama --version 17.0.0

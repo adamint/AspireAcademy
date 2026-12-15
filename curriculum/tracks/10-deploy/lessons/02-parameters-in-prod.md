@@ -8,10 +8,10 @@ challenge: deploy-parameters-in-prod
 Changing `POSTGRES_PASSWORD` on the server alone can leave working DNS and a healthy container, yet both clients get `password authentication failed`. The server and DSNs now have different sources of truth. Trace the declared parameter all the way to its consumers, not just to the service where you set it.
 
 ```bash
-aspire-academy start deploy-parameters-in-prod
+dotnet ../.academy/academy.cs start deploy-parameters-in-prod   # from deploy/
 ```
 
-Stay in the same workspace. After wiring the release inputs, republish:
+Stay in `deploy/`. After wiring the release inputs, republish:
 
 ```bash
 aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/parameters
@@ -48,4 +48,4 @@ No. Rotate the exposed password and remove the filled file from version control.
 </details>
 </div>
 
-Run `aspire-academy check`. Compare the two DSNs character for character around `Password=` before you look for a typo in the supplied password.
+Run `dotnet ../.academy/academy.cs check`. Compare the two DSNs character for character around `Password=` before you look for a typo in the supplied password.

@@ -22,4 +22,4 @@ Use the port the process listens on inside the container. Neither the local Aspi
 </details>
 </div>
 
-Use the [networking reference](https://aspire.dev/fundamentals/networking-overview/) to check which settings declare a listener and which only describe it. Run `aspire-academy check`; keep this workspace for the next lab.
+Use the [networking reference](https://aspire.dev/fundamentals/networking-overview/) to check which settings declare a listener and which only describe it. Run `dotnet .academy/academy.cs check`; keep `config/` as it is for the next lab.

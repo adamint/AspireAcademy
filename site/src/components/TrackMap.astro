@@ -10,7 +10,7 @@ const groups = [
 
 <section class="track-map" aria-labelledby="track-map-heading">
   <h2 id="track-map-heading">Track map</h2>
-  <p>Each track starts from a prepared copy of Bazaar for that track. Use the <code>cd</code> command <code>aspire-academy start</code> prints. Your previous folder stays as it was.</p>
+  <p>Each track starts from a prepared copy of Bazaar in its own folder of your workspace, like <code>basics/</code>. Your previous folder stays as it was.</p>
   {groups.filter((group) => group.tracks.length).map((group) => (
     <div class="map-group">
       <h3>{group.title}</h3>

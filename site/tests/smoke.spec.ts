@@ -58,9 +58,9 @@ test('home leads with setup and shows all tracks', async ({ page }) => {
 test('a learner can open a prediction and resume this lesson without signing in', async ({ page }) => {
   await page.goto(lesson);
   await expect(page.getByRole('heading', { name: 'Your challenge' })).toBeVisible();
-  await expect(page.locator('.try-it pre').first()).toContainText('aspire-academy start basics-add-apphost');
+  await expect(page.locator('.try-it pre').first()).toContainText('dotnet .academy/academy.cs start basics-add-apphost');
   await expect(page.locator('.try-it pre').nth(1)).toContainText('aspire init --language csharp');
-  await expect(page.locator('.try-it pre').last()).toContainText('aspire-academy check');
+  await expect(page.locator('.try-it pre').last()).toContainText('dotnet ../.academy/academy.cs check');
   await expect(page.locator('.try-it .copy button')).toHaveCount(3);
   await expect(page.getByRole('link', { name: 'Sign in with GitHub to sync your progress' })).toBeVisible();
   const prompt = page.locator('.predict').first();
@@ -119,10 +119,10 @@ test('signed-in learner can complete a lesson and see the dashboard', async ({ p
 test('setup shows the first lab workflow and track requirements', async ({ page }) => {
   await page.goto('/get-started/');
   const steps = page.locator('.sl-steps > li');
-  await expect(steps.nth(1)).toContainText('aspire-academy start basics-add-apphost');
+  await expect(steps.nth(1)).toContainText('dotnet .academy/academy.cs start basics-add-apphost');
   await expect(steps.nth(2)).toContainText('aspire init --language csharp');
   await expect(steps.nth(3)).toContainText('Edit Bazaar.AppHost/AppHost.cs');
-  await expect(steps.nth(4)).toContainText('aspire-academy check');
+  await expect(steps.nth(4)).toContainText('dotnet ../.academy/academy.cs check');
   await page.getByRole('link', { name: 'JS and Python services (C# AppHost)', exact: true }).click();
   await expect(page.getByText('A running container runtime.', { exact: true })).toBeVisible();
   await expect(page.getByText('Node.js 20.19+ or 22.12+.')).toBeVisible();

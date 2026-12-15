@@ -1,6 +1,6 @@
 ---
 name: add-feature
-description: "Adds features to Aspire Academy: API endpoints, site pages and components, aspire-academy tool commands, grader checks, and curriculum (lessons, challenges, quizzes). USE FOR: implementing features, adding endpoints, pages, check types or challenges, writing unit/API tests. DO NOT USE FOR: site browser tests (use add-e2e-tests), adversarial testing (use adversarial-tester)."
+description: "Adds features to Aspire Academy: API endpoints, site pages and components, grader CLI commands (`.academy/academy.cs`), grader checks, and curriculum (lessons, challenges, quizzes). USE FOR: implementing features, adding endpoints, pages, check types or challenges, writing unit/API tests. DO NOT USE FOR: site browser tests (use add-e2e-tests), adversarial testing (use adversarial-tester)."
 ---
 
 # Add a feature

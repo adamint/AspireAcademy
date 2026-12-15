@@ -26,4 +26,4 @@ Possibly two reservations. The second response only describes the second attempt
 </details>
 </div>
 
-Run `aspire-academy check`. To inspect your own timings, inject `flaky` with `failFirst: 2`, call Bazaar once, and compare the supplier's first three `timestampsMs` values at `/faults/stats`.
+Run `dotnet .academy/academy.cs check`. To inspect your own timings, inject `flaky` with `failFirst: 2`, call Bazaar once, and compare the supplier's first three `timestampsMs` values at `/faults/stats`.

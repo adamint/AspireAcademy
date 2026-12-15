@@ -20,4 +20,4 @@ No. The receiver has to extract the W3C `traceparent` and use it as the parent c
 </details>
 </div>
 
-Fix `recommendations/main.py`, then run `aspire-academy check`. It checks for a Python server span first, then checks that the same trace contains both `api` and `recommendations`. Vite forwards the request here; it isn't a graded span producer.
+Fix `recommendations/main.py`, then run `dotnet .academy/academy.cs check`. It checks for a Python server span first, then checks that the same trace contains both `api` and `recommendations`. Vite forwards the request here; it isn't a graded span producer.

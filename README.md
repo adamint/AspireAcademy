@@ -5,82 +5,69 @@
 🎮 **[learnaspire.dev](https://learnaspire.dev)**
 
 - 🧩 **Practical challenges** graded against your real app model, not string matching
-- 🤖 **Bring your own AI**: the `aspire-academy` MCP server gives Copilot, Claude Code, Cursor and others your task, hints and grader results
+- 🤖 **Bring your own AI**: the Academy's MCP server gives Copilot, Claude Code, Cursor and others your task, hints and grader results
 - 💥 **Graded under failure**: checks stop resources, slow down a dependency or rate-limit a fake model, then look at what your app does
 - ☁️ **Optional sync** of your progress and skill milestones when you sign in with GitHub
 
 ## Practice on your machine
 
-`aspire-academy` is a .NET tool that hands out challenges, grades them locally and runs an MCP server so your own AI client can tutor you.
+You need the .NET 10 SDK (or later) and the [Aspire CLI](https://aspire.dev/get-started/install-cli/). From track 3 on you also need a container runtime (Docker or Podman). Polyglot needs Node.js and Python. No track needs a cloud account or a paid model API key. Git is optional.
 
-Every track works on Bazaar. Challenges in a track build on each other in one folder. A new track starts in a sibling folder (`bazaar-operate`, `bazaar-ai`, ...) from a copy of Bazaar prepared for that track, and your previous folder stays as it was. Take basics, operate and integrations in order; tracks 4-11 start from a Bazaar that already has Postgres, Redis and RabbitMQ, so take them in any order. The capstone has its own starter.
-
-You need the .NET 10 SDK and the [Aspire CLI](https://aspire.dev/get-started/install-cli/). From track 3 on you also need a container runtime (Docker or Podman). Polyglot needs Node.js and Python. No track needs a cloud account or a paid model API key.
+Get a workspace:
 
 ```bash
-dotnet tool install -g AspireAcademy.Tool
-
-aspire-academy list
-aspire-academy start basics-add-apphost   # creates ./bazaar with the starter
-cd bazaar
-aspire-academy task                       # what to do
-aspire-academy check                      # grade it
-aspire-academy hint                       # stuck? one hint at a time
+git clone --depth 1 -b workspace https://github.com/adamint/AspireAcademy.git aspire-academy
+cd aspire-academy
 ```
 
-`start` tries to make an initial Git commit for the starter. If Git is unavailable or takes too long, the workspace is still ready.
+No Git? Download and unzip [workspace.zip](https://github.com/adamint/AspireAcademy/archive/refs/heads/workspace.zip) instead.
 
-`check` prints the workspace, then builds and runs its code as your user. Only check workspaces you trust. Use `check --quick` to check the app model without starting resources or recording a pass.
+Every command runs the grader that ships in the workspace, from the workspace root. From a track folder, use `../.academy/academy.cs` instead. The first command compiles the grader, which takes a few seconds; after that it's about a second.
+
+```bash
+dotnet .academy/academy.cs list
+dotnet .academy/academy.cs start basics-add-apphost   # creates ./basics with the starter
+dotnet .academy/academy.cs task                       # what to do
+dotnet .academy/academy.cs check                      # grade it
+dotnet .academy/academy.cs hint                       # stuck? one hint at a time
+dotnet .academy/academy.cs next                       # start the next unfinished challenge
+```
+
+The rest: `start [<id>]`, `check --quick` (model checks only, without starting resources or recording a pass), `hint <n>`, `status`, `sync`, `login`, `logout` and `mcp`. `sync` updates the grader. `start` and `next` do that for you, and it never touches your code.
+
+Every track works on Bazaar. Each track has its own folder in the workspace (`basics/`, `operate/`, `ai/`, ...), created by `start` from a copy of Bazaar prepared for that track. Challenges in a track build on each other in that folder; `cd basics` to run `aspire run`. Take basics, operate and integrations in order; tracks 4-11 start from a Bazaar that already has Postgres, Redis and RabbitMQ, so take them in any order. The capstone has its own starter.
+
+`check` builds and runs the track's code as your user. Only check code you trust.
+
+The grader is plain source in your workspace, so you can edit it. That's fine: only your own milestones are at stake, and syncing to learnaspire.dev is best-effort.
 
 ### Use your AI client as the tutor
 
-`aspire-academy mcp` is a stdio MCP server. It gives your AI client the current task and lesson, hints one at a time, the grader, your progress and the matching aspire.dev links, and it can start a challenge for you. The server never calls a model itself.
+`dotnet .academy/academy.cs mcp` is a stdio MCP server named `aspire-academy`. It gives your AI client the current task and lesson, hints one at a time, the grader, your progress and the matching aspire.dev links, and it can start a challenge for you. The server never calls a model itself.
 
-`get_task` shows the workspace path, how the server found it, and the current challenge without running anything. If it shows a last-started workspace rather than the launch folder, `run_check` needs that absolute path as its `workspace` argument.
+Run one command, like `start`, before your client launches the server, so the first compile is already done.
 
-**GitHub Copilot CLI** (tested): add it to `~/.copilot/mcp-config.json`, or run `/mcp add` in a session.
+**VS Code, Copilot agent mode** (tested) and **Claude Code** (not tested yet): the workspace ships `.vscode/mcp.json` and `.mcp.json`. Open the folder and they work.
 
-```json
-{
-  "mcpServers": {
-    "aspire-academy": { "type": "local", "command": "aspire-academy", "args": ["mcp"], "tools": ["*"] }
-  }
-}
-```
-
-**VS Code, Copilot agent mode** (tested): `.vscode/mcp.json` in your workspace, or `MCP: Open User Configuration` for every workspace.
-
-```json
-{
-  "servers": {
-    "aspire-academy": { "type": "stdio", "command": "aspire-academy", "args": ["mcp"] }
-  }
-}
-```
-
-**Claude Code** (not tested yet):
-
-```bash
-claude mcp add --scope user aspire-academy -- aspire-academy mcp
-```
-
-**Cursor** (not tested yet): `~/.cursor/mcp.json` or `.cursor/mcp.json`.
+**GitHub Copilot CLI** (tested): add it to `~/.copilot/mcp-config.json` with the absolute path to your workspace. Clients don't expand `~`.
 
 ```json
 {
   "mcpServers": {
-    "aspire-academy": { "command": "aspire-academy", "args": ["mcp"] }
+    "aspire-academy": { "type": "local", "command": "dotnet", "args": ["/absolute/path/to/aspire-academy/.academy/academy.cs", "mcp"], "tools": ["*"] }
   }
 }
 ```
 
-Start with a read-only prompt to check the setup: "Tell me which Aspire Academy folder and challenge you see. Don't edit or run a check." Then work normally. If your client says it can't find `aspire-academy`, put the absolute path from `which aspire-academy` (`(Get-Command aspire-academy).Source` in PowerShell) in `command`. Clients don't expand `~`. Your client uses its own model and credits; the Academy never calls a model.
+**Cursor** (not tested yet): the workspace ships `.cursor/mcp.json` too.
+
+Start with a read-only prompt to check the setup: "Tell me which Aspire Academy folder and challenge you see. Don't edit or run a check." Then work normally. Your client uses its own model and credits; the Academy never calls a model.
 
 Progress is saved on your machine. To sync it to learnaspire.dev, sign in with GitHub:
 
 ```bash
-aspire-academy login    # prints a code to enter at github.com/login/device
-aspire-academy status   # your progress and next challenge
+dotnet .academy/academy.cs login    # prints a code to enter at github.com/login/device
+dotnet .academy/academy.cs status   # your progress and next challenge
 ```
 
 Challenges you passed before signing in sync the next time you run `login` or `check`.
@@ -100,7 +87,7 @@ See [maintainer grading commands](CONTRIBUTING.md#maintainer-grading-commands) t
 
 | Part | What |
 |------|------|
-| `aspire-academy` tool | .NET tool: challenges, local grader (`Aspire.Hosting.Testing`), MCP server |
+| Grader | `AspireAcademy.Tool`, shipped as source in the `workspace` branch: challenges, local grader (`Aspire.Hosting.Testing`), MCP server |
 | Site | Astro and Starlight, styled like aspire.dev. Lessons are static; sign-in and progress call the API |
 | API | C# minimal API: GitHub sign-in, progress sync and skill milestones |
 | Data | Azure Cosmos DB (free tier), emulator locally |

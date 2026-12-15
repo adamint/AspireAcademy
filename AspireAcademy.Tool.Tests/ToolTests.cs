@@ -24,20 +24,12 @@ public static class Repo
     public static string ComparablePath(string path) =>
         OperatingSystem.IsMacOS() ? path.Replace("/private/var/", "/var/") : path;
 
-    public static string Curriculum
+    public static string Curriculum { get; } = FindCurriculum();
+
+    static string FindCurriculum([System.Runtime.CompilerServices.CallerFilePath] string source = "")
     {
-        get
-        {
-            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            {
-                var path = Path.Combine(dir.FullName, "curriculum");
-                if (File.Exists(Path.Combine(path, "tracks.yaml")))
-                {
-                    return path;
-                }
-            }
-            throw new InvalidOperationException("curriculum/ not found");
-        }
+        var path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "curriculum"));
+        return File.Exists(Path.Combine(path, "tracks.yaml")) ? path : throw new InvalidOperationException($"curriculum/ not found at {path}");
     }
 
     public static string TempDir()
@@ -181,7 +173,7 @@ public class MaterializerTests
 
         var (ok, _) = academy.Start("basics-add-apphost", null, reset: false);
         Assert.True(ok);
-        var root = Path.Combine(cwd, LearnerWorkspace.DefaultFolder);
+        var root = Path.Combine(cwd, "basics");
         Assert.Equal("basics-add-apphost", LearnerWorkspace.Find(root)!.ChallengeId);
 
         var program = Path.Combine(root, "Bazaar.Api", "Program.cs");
@@ -206,16 +198,16 @@ public class MaterializerTests
     {
         var catalog = Catalog.Load(Repo.Curriculum);
         var parent = Repo.TempDir();
-        var root = Path.Combine(parent, "bazaar");
-        Assert.True(new Academy(catalog, parent).Start("basics-parameters", "bazaar", reset: false).Ok);
+        var root = Path.Combine(parent, "basics");
+        Assert.True(new Academy(catalog, parent).Start("basics-parameters", null, reset: false).Ok);
 
         var (ok, message) = new Academy(catalog, root).Start("config-endpoints", null, reset: false);
 
         Assert.True(ok, message);
-        var sibling = Path.Combine(parent, "bazaar-config");
+        var sibling = Path.Combine(parent, "config");
         Assert.Equal("config-endpoints", LearnerWorkspace.At(sibling)!.ChallengeId);
         Assert.Equal("basics-parameters", LearnerWorkspace.At(root)!.ChallengeId);
-        Assert.Contains(OperatingSystem.IsWindows() ? "Set-Location -LiteralPath '..\\bazaar-config'" : "cd '../bazaar-config'", message);
+        Assert.Contains(OperatingSystem.IsWindows() ? "Set-Location -LiteralPath '..\\config'" : "cd '../config'", message);
 
         // Going back to that track from the old folder reuses the same folder.
         Assert.Contains($"uses {Repo.ComparablePath(sibling)}",
@@ -302,7 +294,7 @@ public class MaterializerTests
         var catalog = Catalog.Load(Repo.Curriculum);
         var cwd = Repo.TempDir();
         Assert.True(new Academy(catalog, cwd).Start("basics-add-apphost", null, reset: false).Ok);
-        var root = Path.Combine(cwd, "bazaar");
+        var root = Path.Combine(cwd, "basics");
         File.WriteAllText(Path.Combine(root, "mine.txt"), "keep me");
 
         var (ok, _) = new Academy(catalog, root).Start("basics-add-apphost", "comparison", reset: true);
@@ -316,8 +308,8 @@ public class MaterializerTests
     public void StartRefusesNonEmptyFolder()
     {
         var cwd = Repo.TempDir();
-        Directory.CreateDirectory(Path.Combine(cwd, "bazaar"));
-        File.WriteAllText(Path.Combine(cwd, "bazaar", "x.txt"), "");
+        Directory.CreateDirectory(Path.Combine(cwd, "basics"));
+        File.WriteAllText(Path.Combine(cwd, "basics", "x.txt"), "");
         var (ok, message) = new Academy(Catalog.Load(Repo.Curriculum), cwd).Start("basics-add-apphost", null, reset: false);
         Assert.False(ok);
         Assert.Contains("isn't an Aspire Academy workspace", message);
@@ -331,7 +323,7 @@ public class MaterializerTests
         new LearnerWorkspace { Root = root, ChallengeId = "config-secrets" }.Save();
         var academy = new Academy(catalog, root);
 
-        Assert.EndsWith("Run: aspire-academy start config-endpoints", academy.Status());
+        Assert.EndsWith($"Run: {Commands.Name} start config-endpoints", academy.Status());
         var (ok, message) = academy.Start(null, null, reset: false);
         Assert.True(ok, message);
         Assert.Equal("config-endpoints", academy.CurrentChallenge!.Id);

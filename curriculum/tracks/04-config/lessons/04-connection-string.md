@@ -20,4 +20,4 @@ No. A required parameter proves a value exists, not that any service can use it.
 </details>
 </div>
 
-Run `aspire-academy check`. It starts Bazaar with both optional inputs blank, then changes reporting to an unreachable address and to two working databases in the disposable PostgreSQL instance.
+Run `dotnet .academy/academy.cs check`. It starts Bazaar with both optional inputs blank, then changes reporting to an unreachable address and to two working databases in the disposable PostgreSQL instance.

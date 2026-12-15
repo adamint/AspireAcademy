@@ -1,5 +1,5 @@
 # Tracks in learning order. Every track works on Bazaar, and each one starts from its own prepared copy in app/,
-# so `aspire-academy start` puts it in a new sibling folder and the learner's previous folder stays as it was.
+# so `start` puts it in its own folder in the workspace (`basics/`, `operate/`, ...) and the learner's previous folder stays as it was.
 # basics starts from plain Bazaar, operate and integrations from a finished basics, and
 # tracks 4-11 from a Bazaar that already has Postgres, Redis and RabbitMQ. The capstone has its own multi-service starter.
 tracks:

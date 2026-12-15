@@ -11,4 +11,4 @@ dotnet run --project Bazaar.Web
 
 Then open http://localhost:5200. The web app finds the API through the hardcoded `ApiBaseUrl` in `Bazaar.Web/appsettings.json`.
 
-The Aspire Academy challenges turn this into an Aspire app, one step at a time. Run `aspire-academy task` to see what's next.
+The Aspire Academy challenges turn this into an Aspire app, one step at a time. Run `dotnet ../.academy/academy.cs task` to see what's next.

@@ -20,4 +20,4 @@ A partner can move the quote endpoint from `/v1/` to `/v2/` without changing the
 
 A 200 from the partner doesn't prove the quote is usable. Treat an absent amount differently from zero and keep caller cancellation distinct from an upstream failure. The [Resilience track](/tracks/resilience/) covers how retries spend a caller's deadline.
 
-Run `aspire-academy check`. The supplied transport sees the request after discovery and returns valid, empty, and slow responses without an account or a second process.
+Run `dotnet .academy/academy.cs check`. The supplied transport sees the request after discovery and returns valid, empty, and slow responses without an account or a second process.

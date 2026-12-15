@@ -27,9 +27,9 @@ const tags = challenge?.principles.flatMap((id) => principles.find((principle) =
     <h2 id="challenge-heading">Your challenge</h2>
     <ol class="challenge-steps">
       <li>
-        <strong>Start</strong> the challenge. <a href="/get-started/">Install the tool</a> if you haven’t yet.
-        <Code frame="none" lang="bash" code={`aspire-academy start ${challenge.id}`} />
-        Run the <code>cd</code> command it prints. If it stays in the same workspace, keep working there.
+        <strong>Start</strong> the challenge from your workspace root. <a href="/get-started/">Get a workspace</a> if you haven’t yet.
+        <Code frame="none" lang="bash" wrap code={`dotnet .academy/academy.cs start ${challenge.id}\ncd ${track!.id}`} />
+        Your code is in <code>{track!.id}/</code>. Challenges in this track keep building there.
       </li>
       {challenge.id === 'basics-add-apphost' && <li>
         <strong>Scaffold</strong> the C# AppHost next to <code>Bazaar.slnx</code>.
@@ -40,15 +40,15 @@ const tags = challenge?.principles.flatMap((id) => principles.find((principle) =
         {files.length > 0
           ? <ul class="challenge-files">{files.map((file) => <li><code>{file}</code></li>)}</ul>
           : ' Run the task command to see what to change.'}
-        {files.length === 0 && <Code frame="none" lang="bash" code="aspire-academy task" />}
+        {files.length === 0 && <Code frame="none" lang="bash" code="dotnet ../.academy/academy.cs task" />}
         {moreFiles.length > 0 && <details class="challenge-more">
           <summary>{moreFiles.length} more {moreFiles.length === 1 ? 'file' : 'files'}</summary>
           <ul class="challenge-files">{moreFiles.map((file) => <li><code>{file}</code></li>)}</ul>
         </details>}
       </li>
       <li>
-        <strong>Check</strong> your work from the workspace. Stuck? Run <code>aspire-academy hint</code>.
-        <Code frame="none" lang="bash" code="aspire-academy check" />
+        <strong>Check</strong> your work from <code>{track!.id}/</code>. Stuck? Run <code>dotnet ../.academy/academy.cs hint</code>.
+        <Code frame="none" lang="bash" code="dotnet ../.academy/academy.cs check" />
       </li>
     </ol>
     {tags.length > 0 && <ul class="principle-tags" role="list" aria-label="Principles graded in this challenge">

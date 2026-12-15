@@ -1,0 +1,5 @@
+<Project>
+  <!-- The grader can be built through different spellings of the same path (a symlink, or C: vs c: on Windows).
+       IncrementalClean compares paths as strings, so each spelling would delete the other's output. -->
+  <Target Name="IncrementalClean" />
+</Project>

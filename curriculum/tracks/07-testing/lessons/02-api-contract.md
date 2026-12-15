@@ -45,4 +45,4 @@ No. The test supplied the value after the boundary where the bug lives. Pass the
 </details>
 </div>
 
-Run `aspire-academy check`. If the copy that drops orders still passes, find the last point your test observes: acceptance, pending, or processing.
+Run `dotnet .academy/academy.cs check`. If the copy that drops orders still passes, find the last point your test observes: acceptance, pending, or processing.

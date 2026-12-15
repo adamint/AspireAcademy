@@ -8,10 +8,11 @@ challenge: deploy-compose
 In the generated `docker-compose.yaml`, `web.ports` is the route in from a browser. `api.expose` describes an internal container port; it doesn't bind a host port. If you see `api.ports`, the release has a second ingress even if `web` still works. Check the file, not just the call that marked the endpoint external.
 
 ```bash
-aspire-academy start deploy-compose
+dotnet .academy/academy.cs start deploy-compose
+cd deploy
 ```
 
-In the workspace printed by `start`, make the AppHost changes in the challenge, then generate the file:
+Make the AppHost changes in the challenge, then generate the file:
 
 ```bash
 aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/compose
@@ -45,4 +46,4 @@ No. The output path changes where files are written, not which steps run. `publi
 
 Pass `--list-steps` to `aspire publish` and `aspire deploy` with the same `--apphost` to compare their steps without running them.
 
-Run `aspire-academy check`. Trace a failing check to either the publish model or a path in the emitted file before changing the AppHost again.
+Run `dotnet ../.academy/academy.cs check`. Trace a failing check to either the publish model or a path in the emitted file before changing the AppHost again.

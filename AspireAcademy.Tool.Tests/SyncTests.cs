@@ -79,7 +79,7 @@ public class SyncTests : IDisposable
     {
         PassLocally("basics-add-apphost");
         var note = await CreateAcademy().SyncAsync();
-        Assert.Contains("aspire-academy login", note);
+        Assert.Contains($"{Commands.Name} login", note);
         Assert.Empty(posted);
     }
 

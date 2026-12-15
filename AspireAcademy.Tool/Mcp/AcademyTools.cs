@@ -17,7 +17,7 @@ public sealed class AcademyTools(Academy academy)
     [McpServerTool(Name = "start_challenge", Destructive = true), Description("Starts a challenge. Creates a workspace or switches the existing one without replacing learner edits. A challenge in another track gets a sibling workspace. Reset backs up the old files and requires `reset: true` and `confirm: true`.")]
     public string StartChallenge(
         [Description("Challenge id from list_challenges, for example basics-add-apphost.")] string id,
-        [Description("Absolute path of the workspace to create or switch. Omit to use the learner's current workspace, or ./bazaar under the server's working directory.")] string? directory = null,
+        [Description("Absolute path of the workspace to create or switch. Omit to use the learner's current workspace, or the track's folder in the Aspire Academy workspace.")] string? directory = null,
         [Description("Back up the workspace and replace its files with the challenge's starter code.")] bool reset = false,
         [Description("Set only after the learner explicitly confirms the reset.")] bool confirm = false)
     {

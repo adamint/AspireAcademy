@@ -8,7 +8,7 @@ on:
 
 jobs:
   tool:
-    name: aspire-academy tool
+    name: Grader
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -21,11 +21,16 @@ jobs:
       - name: Unit tests
         run: dotnet test AspireAcademy.Tool.Tests --filter 'Category!=Challenges'
 
-      - name: Pack
-        run: dotnet pack AspireAcademy.Tool -o artifacts
+      - name: Learner workspace smoke test
+        shell: bash
+        env:
+          ASPIRE_ACADEMY_HOME: ${{ runner.temp }}/aa-home
+          ASPIRE_ACADEMY_WORKSPACE_SOURCE: 'off'
+          ASPIRE_ACADEMY_API: http://127.0.0.1:9
+        run: deploy/smoke-workspace.sh "$RUNNER_TEMP/aspire-academy"
 
   tool-windows:
-    name: aspire-academy tool (Windows)
+    name: Grader (Windows)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -38,6 +43,14 @@ jobs:
 
       - name: Unit tests
         run: dotnet test AspireAcademy.Tool.Tests --filter "Category!=Challenges" --blame-hang-timeout 4m --logger "console;verbosity=normal"
+
+      - name: Learner workspace smoke test
+        shell: bash
+        env:
+          ASPIRE_ACADEMY_HOME: ${{ runner.temp }}/aa-home
+          ASPIRE_ACADEMY_WORKSPACE_SOURCE: 'off'
+          ASPIRE_ACADEMY_API: http://127.0.0.1:9
+        run: deploy/smoke-workspace.sh "$RUNNER_TEMP/aspire-academy"
 
   challenges:
     name: Challenges, ${{ matrix.track }} (solutions pass, wrong solutions fail)

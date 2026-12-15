@@ -12,7 +12,7 @@ task: |
   - In `BazaarTests.Api.cs`, prove GET `/products` returns product `1` as `Walnut desk organizer` at `34.00`, and that GET `/products/999999` returns exactly 404.
   - In `BazaarTests.WorkerOutage.cs`, stop `worker` and confirm `web` still renders `<h1>Harbor Market</h1>`. While the worker is down, POST `{"productId":1,"quantity":1}` to `/orders` and verify 202 and `pending` for the returned order ID at `/development/orders/{orderId}`. Restart the worker and prove the same order becomes `processed` within 20 seconds. Restore the worker even if an assertion fails.
 
-  Keep the original storefront fact. Run `aspire-academy check`.
+  Keep the original storefront fact. Run `dotnet .academy/academy.cs check`.
 hints:
   - "What does 202 prove if the worker has stopped? What would prove the order survived?"
   - "Change startup in `BazaarFixture.cs`; exercise the outage through the `api` and `web` clients, and put the restart in `finally`."

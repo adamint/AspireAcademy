@@ -24,4 +24,4 @@ No. The URL in the running model tells you where Aspire is serving the endpoint;
 </details>
 </div>
 
-Run `aspire-academy check`. To see the difference between the model and the fixed URL, run `aspire run`, then `aspire describe api` in a second terminal. Compare its endpoint with `ApiBaseUrl` and stop the AppHost when you're done.
+Run `dotnet .academy/academy.cs check`. To see the difference between the model and the fixed URL, run `aspire run`, then `aspire describe api` in a second terminal. Compare its endpoint with `ApiBaseUrl` and stop the AppHost when you're done.

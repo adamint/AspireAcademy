@@ -10,7 +10,7 @@ const { trackId, lessonId, challenge, xp } = Astro.props;
 
 <section class="lesson-panel" aria-labelledby="result-heading" data-lesson-panel data-track={trackId} data-lesson={lessonId} data-challenge={challenge}>
   <h2 id="result-heading">{challenge ? 'Challenge result' : 'Lesson progress'}</h2>
-  {challenge && <p data-challenge-status>The tool shows your local result after <code>aspire-academy check</code>.</p>}
+  {challenge && <p data-challenge-status>The grader shows your local result after <code>check</code>.</p>}
   <p data-lesson-sync><a href="/signin/" data-sync-signin>Sign in with GitHub to sync your progress</a>.</p>
   <button type="button" class="academy-cta primary" data-complete hidden>Mark lesson complete (+{xp} XP)</button>
   <p class="form-status" data-complete-status role="status"></p>

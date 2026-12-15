@@ -11,7 +11,7 @@ task: |
 
   Compare the `api` and `worker` service entries in the generated Compose file before editing. Fix the release without editing either service, hardcoding an address, changing the existing waits or publishing a new port.
 
-  Pass `aspire-academy check` against a real local Compose deployment: the storefront must render an existing product under the supplied store name, and a new order must reach `processed`. An HTTP 202 alone doesn't pass.
+  Pass `dotnet .academy/academy.cs check` against a real local Compose deployment: the storefront must render an existing product under the supplied store name, and a new order must reach `processed`. An HTTP 202 alone doesn't pass.
 hints:
   - "Put the two service environments side by side. Which input is shared in local development but present only on api in the artifact?"
   - "Start with the client registrations in Bazaar.Worker/Program.cs, then follow the matching environment entries back to the AppHost."

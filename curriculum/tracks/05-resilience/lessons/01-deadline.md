@@ -26,4 +26,4 @@ No. The outer 30-second budget includes attempt time and retry delays. It can ca
 </details>
 </div>
 
-Run `aspire-academy check`. Compare the degraded request with the healthy one. Both return the product, but only one has a known stock value.
+Run `dotnet .academy/academy.cs check`. Compare the degraded request with the healthy one. Both return the product, but only one has a known stock value.

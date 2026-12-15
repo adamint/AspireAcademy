@@ -1,6 +1,6 @@
 ---
 name: adversarial-tester
-description: "Runs adversarial testing against a local Aspire Academy (aspire run) to find bugs and broken flows. USE FOR: deliberately breaking sign-in, progress, quiz and result submission, XP and leaderboards, CORS, rate limits, and the aspire-academy CLI. DO NOT USE FOR: writing features (use add-feature) or routine smoke tests (use add-e2e-tests)."
+description: "Runs adversarial testing against a local Aspire Academy (aspire run) to find bugs and broken flows. USE FOR: deliberately breaking sign-in, progress, quiz and result submission, XP and leaderboards, CORS, rate limits, and the grader CLI (`dotnet .academy/academy.cs`). DO NOT USE FOR: writing features (use add-feature) or routine smoke tests (use add-e2e-tests)."
 ---
 
 # Adversarial testing
@@ -23,6 +23,6 @@ Site (Playwright or a browser):
 - Check lesson and quiz pages never ship quiz answers.
 
 CLI:
-- `aspire-academy check` outside a workspace, with a broken AppHost, offline, and signed out. Each should fail with a clear message.
+- `dotnet .academy/academy.cs check` outside a workspace, with a broken AppHost, offline, and signed out. Each should fail with a clear message.
 
 Write a failing test for each real bug you find (`AspireAcademy.Api.Tests`, `AspireAcademy.Tool.Tests` or `site/tests`), then fix it.

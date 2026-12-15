@@ -8,7 +8,7 @@ challenge: deploy-fix-broken
 The API accepts a new order in Compose, but the worker exits before subscribing. The same order path works under `aspire run`. Save the broken artifact before changing anything:
 
 ```bash
-aspire-academy start deploy-fix-broken
+dotnet ../.academy/academy.cs start deploy-fix-broken   # from deploy/
 aspire publish --apphost ./Bazaar.AppHost/Bazaar.AppHost.csproj -o ./aspire-output/before
 ```
 
@@ -36,7 +36,7 @@ Read the status of that same order ID and look for `processed`. The API response
 </details>
 </div>
 
-Run `aspire-academy check` with Docker running. Unlike the first two labs, this runs the deploy pipeline, builds images and starts an isolated Compose project. The grader supplies synthetic release inputs, reads a real catalog product, and checks that a new order reaches `processed`. It tears down its project and volume afterward; the first image build can take longer. A successful `aspire publish` is not a substitute for this smoke check.
+Run `dotnet ../.academy/academy.cs check` with Docker running. Unlike the first two labs, this runs the deploy pipeline, builds images and starts an isolated Compose project. The grader supplies synthetic release inputs, reads a real catalog product, and checks that a new order reaches `processed`. It tears down its project and volume afterward; the first image build can take longer. A successful `aspire publish` is not a substitute for this smoke check.
 
 ## Electives
 

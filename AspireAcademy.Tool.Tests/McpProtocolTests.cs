@@ -5,7 +5,7 @@ using static AspireAcademy.Tool.Tests.Repo;
 
 namespace AspireAcademy.Tool.Tests;
 
-// Talks to the real `aspire-academy mcp` process over stdio, the way Copilot, Claude Code and Cursor do.
+// Talks to the real `academy.cs mcp` process over stdio, the way Copilot, Claude Code and Cursor do.
 public sealed class McpProtocolTests : IAsyncLifetime
 {
     readonly string home = Repo.TempDir();
@@ -24,6 +24,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
             // Nothing listens here, so a stray sync fails fast instead of reaching learnaspire.dev.
             ["ASPIRE_ACADEMY_API"] = "http://127.0.0.1:9",
             ["DOTNET_CLI_UI_LANGUAGE"] = "en",
+            ["ASPIRE_ACADEMY_CURRICULUM"] = Repo.Curriculum,
         };
         if (gitShim is not null)
         {
@@ -209,7 +210,7 @@ public sealed class McpProtocolTests : IAsyncLifetime
         Assert.Contains("FAIL  Has an AppHost project", await CallAsync("run_check", server: inside));
 
         await CallAsync("start_challenge", new() { ["id"] = "config-endpoints" }, server: inside);
-        var sibling = Path.Combine(Path.GetDirectoryName(workspace)!, "bazaar-config");
+        var sibling = Path.Combine(Path.GetDirectoryName(workspace)!, "config");
         var invalidProject = Path.Combine(sibling, "Invalid.csproj");
         File.WriteAllText(invalidProject, "<");
 

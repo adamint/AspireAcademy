@@ -4,7 +4,7 @@ order: 4
 xp: 20
 ---
 
-Do this in a disposable copy of the workspace, not your graded copy. In `Bazaar.AppHost/Bazaar.AppHost.csproj`, set both `Aspire.Hosting.*` package versions to `17.0.0` to reproduce an older checkout. Run this from the copy:
+Do this in a disposable copy of `operate/`, not your graded folder. In `Bazaar.AppHost/Bazaar.AppHost.csproj`, set both `Aspire.Hosting.*` package versions to `17.0.0` to reproduce an older checkout. Run this from the copy:
 
 ```bash
 aspire --version
@@ -13,7 +13,7 @@ aspire docs search "aspire update"
 aspire update
 ```
 
-Check which AppHost and package versions the update proposes before accepting. Your feed might offer a version newer than `17.0.1`; don't take that change into the graded workspace. Compare the project file before and after the update, then rerun `aspire --version`. The AppHost can move forward without changing the executable that launched the update.
+Check which AppHost and package versions the update proposes before accepting. Your feed might offer a version newer than `17.0.1`; don't take that change into the graded folder. Compare the project file before and after the update, then rerun `aspire --version`. The AppHost can move forward without changing the executable that launched the update.
 
 <div class="predict">
 
@@ -34,4 +34,4 @@ No. The executable parses its own flags. Run that command with `--help` to test 
 | The AppHost fails to restore or compile, or a method in an example is missing. | Check `dotnet --info`, the project's target framework, Aspire package versions, and the restore feed. `aspire doctor` diagnoses local prerequisites; updating the CLI doesn't retarget the project or install an SDK. Use `aspire update` in the intended AppHost to update project dependencies. |
 | The AppHost starts but the resource list or logs don't match the workspace. | Check the selected AppHost with `aspire ps` and pass `--apphost` to the inspection command if needed. Don't change package versions to fix selection. Capture the first failing command and exact versions before trying another change. |
 
-[`aspire add`](https://aspire.dev/reference/cli/commands/aspire-add/) adds a hosting integration dependency, not a running resource. In the copy, try `aspire add postgres`. Inspect which project got the package reference, then compare `aspire describe` after launching that copy. No database should appear just from adding the package; the next track models one. Stop the copy's AppHost and return to the graded workspace.
+[`aspire add`](https://aspire.dev/reference/cli/commands/aspire-add/) adds a hosting integration dependency, not a running resource. In the copy, try `aspire add postgres`. Inspect which project got the package reference, then compare `aspire describe` after launching that copy. No database should appear just from adding the package; the next track models one. Stop the copy's AppHost and return to the graded folder.

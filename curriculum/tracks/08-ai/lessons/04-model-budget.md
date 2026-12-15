@@ -26,4 +26,4 @@ Give cold requests two permits and reject excess work instead of queueing it beh
 
 Two requests can spend very different numbers of tokens. In a real assistant, bound the retrieved context and output tokens separately from concurrency. Don't retry a streamed completion after exposing chunks to the caller; a replacement stream can duplicate or contradict what the caller already saw.
 
-Run `aspire-academy check` and compare the fixture's counters for one retried request and one repeated prompt.
+Run `dotnet .academy/academy.cs check` and compare the fixture's counters for one retried request and one repeated prompt.

@@ -99,10 +99,23 @@ public sealed class Catalog
 
     public static string LessonUrl(Track track, Lesson lesson) => $"{SiteUrl}/tracks/{track.Id}/{lesson.Id}/";
 
+    // Learner workspaces pass .academy/curriculum explicitly. A developer build finds the repo's curriculum folder.
     public static string DefaultRoot =>
         Environment.GetEnvironmentVariable("ASPIRE_ACADEMY_CURRICULUM") is { Length: > 0 } overridden
             ? overridden
-            : Path.Combine(AppContext.BaseDirectory, "curriculum");
+            : new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() }
+                .SelectMany(start => Ancestors(new DirectoryInfo(start)))
+                .Select(dir => Path.Combine(dir.FullName, "curriculum"))
+                .FirstOrDefault(dir => File.Exists(Path.Combine(dir, "tracks.yaml")))
+                ?? throw new InvalidDataException("Couldn't find the curriculum. Set ASPIRE_ACADEMY_CURRICULUM to its folder.");
+
+    static IEnumerable<DirectoryInfo> Ancestors(DirectoryInfo? dir)
+    {
+        for (; dir is not null; dir = dir.Parent)
+        {
+            yield return dir;
+        }
+    }
 
     static readonly IDeserializer Yaml = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)

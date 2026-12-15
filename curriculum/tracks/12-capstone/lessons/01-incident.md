@@ -7,7 +7,7 @@ challenge: capstone-production-incident
 
 Reproduce the incident reports in the task before changing code. Start with one stock lookup, one order, and one price change on a healthy run. Save their status codes, the supplier's attempt counts, and the order's trace ID. You need a baseline to tell whether a later change fixed a failure or just stopped sending traffic.
 
-Run `aspire start --isolated` from the capstone workspace with Docker up. `web` serves the storefront, `api` handles the catalog and orders, and `worker` dispatches orders from RabbitMQ. Use the endpoints from the dashboard, not ports from yesterday's run.
+Run `aspire start --isolated` in `capstone/` with Docker up. `web` serves the storefront, `api` handles the catalog and orders, and `worker` dispatches orders from RabbitMQ. Use the endpoints from the dashboard, not ports from yesterday's run.
 
 - Use `supplier`'s `POST /faults` and `GET /faults/stats` as described in `Bazaar.Supplier/README.md`. Reset to `none` between experiments.
 - `POST /orders` accepts `{"productId":2,"quantity":3}`. Read `/development/orders/recent/2/3` before and after `POST /development/orders/replay/2/3`. The replay republishes the same business ID; it does not create a second order.
@@ -30,4 +30,4 @@ Only that the API accepted it. Check the order row and the worker trace to estab
 
 Pick one report, reproduce it, and record what would falsify your diagnosis. If the evidence conflicts, use [Follow the failing request](/tracks/capstone/02-debugging/).
 
-Before grading, start any resources you stopped with `aspire resource <name> start` (`worker`, `messaging`, or `postgres`) and reset the supplier to `none`. From the capstone workspace, run `aspire stop`, then `aspire-academy check`. The grader starts its own run.
+Before grading, start any resources you stopped with `aspire resource <name> start` (`worker`, `messaging`, or `postgres`) and reset the supplier to `none`. In `capstone/`, run `aspire stop`, then `dotnet ../.academy/academy.cs check`. The grader starts its own run.

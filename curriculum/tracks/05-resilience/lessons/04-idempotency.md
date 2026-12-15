@@ -28,4 +28,4 @@ Each process acquires its own lock and checks its own empty dictionary. Both can
 </details>
 </div>
 
-Run `aspire-academy check`. Look for the replay check after the API restart and the check that races four submissions with a fresh key.
+Run `dotnet .academy/academy.cs check`. Look for the replay check after the API restart and the check that races four submissions with a fresh key.

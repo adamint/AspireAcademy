@@ -24,4 +24,4 @@ In Development, `/health` returns `503` because the catalog check runs and fails
 </details>
 </div>
 
-Run `aspire-academy check`. If both routes look right but the probe check fails, look at the probe's path in `Bazaar.AppHost/AppHost.cs`, not the endpoint mapping in `Bazaar.Api`.
+Run `dotnet .academy/academy.cs check`. If both routes look right but the probe check fails, look at the probe's path in `Bazaar.AppHost/AppHost.cs`, not the endpoint mapping in `Bazaar.Api`.

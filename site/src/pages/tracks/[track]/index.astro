@@ -14,8 +14,8 @@ const requirements = trackRequirements(track);
 <StarlightPage frontmatter={{ title: track.title, description: track.summary, tableOfContents: false }}>
   <p>{track.summary}</p>
   <h2>Before you start</h2>
-  <p>This track starts from its own prepared copy of Bazaar. Follow the <code>cd</code> command <code>aspire-academy start</code> prints. Your previous folder stays as it was.</p>
-  <p><a href="/get-started/">Set up the base tools</a>. {requirements.length === 0 && 'No additional tools required for this track.'}</p>
+  <p>This track starts from its own prepared copy of Bazaar in <code>{track.id}/</code> in your workspace. Your previous folder stays as it was.</p>
+  <p><a href="/get-started/">Get a workspace and the base tools</a>. {requirements.length === 0 && 'No additional tools required for this track.'}</p>
   {requirements.length > 0 && <ul>{requirements.map((requirement) => <li>{requirement}</li>)}</ul>}
   <h2>Lessons</h2>
   {track.lessons.length > 0

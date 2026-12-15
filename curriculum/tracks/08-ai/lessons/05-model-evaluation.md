@@ -24,4 +24,4 @@ For the overload test, wait until the fixture has seen both model calls before s
 
 The grader replaces parts of the app to drop context, ignore quota, and admit too much work. A test must catch each changed behavior without failing startup. That's different from evaluating relevance, hallucinations, or answer quality: use real-model evaluation over a versioned dataset separately, with its own acceptance criteria and cost budget.
 
-Run `dotnet test Bazaar.ModelTests` before `aspire-academy check`. If both pass, try removing one assertion and see which mutant gets through.
+Run `dotnet test Bazaar.ModelTests` before `dotnet .academy/academy.cs check`. If both pass, try removing one assertion and see which mutant gets through.

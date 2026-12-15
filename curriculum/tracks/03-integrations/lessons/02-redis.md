@@ -20,4 +20,4 @@ Detail sees it on its next read. The list keeps returning the old response until
 
 Tag the list response so it can be evicted without clearing unrelated entries. A write path that invalidates should do it after the database commit; otherwise a concurrent read can refill the cache with the old row. Expiry still bounds how long a missed invalidation can leave that entry stale.
 
-Run `aspire-academy check`. It warms the list, edits the database and compares the two routes. Then it evicts the tag **directly in Redis** and reads the list again. If the list is still stale, check the tag and the store. A per-process cache can pass the first comparison but won't see the Redis eviction.
+Run `dotnet .academy/academy.cs check`. It warms the list, edits the database and compares the two routes. Then it evicts the tag **directly in Redis** and reads the list again. If the list is still stale, check the tag and the store. A per-process cache can pass the first comparison but won't see the Redis eviction.

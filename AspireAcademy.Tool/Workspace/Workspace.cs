@@ -11,7 +11,6 @@ public sealed class LearnerWorkspace
 {
     public const string MarkerFile = ".aspire-academy.json";
     public const string MetadataDirectory = ".aspire-academy";
-    public const string DefaultFolder = "bazaar";
 
     public required string Root { get; init; }
     public string? ChallengeId { get; set; }

@@ -20,4 +20,4 @@ Mount the server's data directory, not the logical database. Aspire 17.0.1 defau
 
 **Disposability** means a process can be replaced without losing state it owns. The API owns no catalog rows, and Redis only holds a copy of the list. Losing those responses costs a cache miss. Losing PostgreSQL's rows costs data. A volume protects against container replacement, not deletion of the volume or loss of the host.
 
-`aspire-academy check` inspects the mounts, writes a price into a scratch copy of the database, and restarts PostgreSQL. It checks the uncached `/products/5` afterward. The list is the wrong probe: Redis can return an old copy even if PostgreSQL lost the row. The check doesn't touch your workspace's volume.
+`dotnet .academy/academy.cs check` inspects the mounts, writes a price into a scratch copy of the database, and restarts PostgreSQL. It checks the uncached `/products/5` afterward. The list is the wrong probe: Redis can return an old copy even if PostgreSQL lost the row. The check doesn't touch your workspace's volume.

@@ -129,7 +129,7 @@ public sealed class AcademyApi(HttpClient http)
                 throw new InvalidOperationException($"GitHub sign-in didn't complete ({poll?.Error ?? statusCode.ToString()}). Your local progress is kept.");
             }
         }
-        throw new TimeoutException("The sign-in code expired. Run `aspire-academy login` again.");
+        throw new TimeoutException($"The sign-in code expired. Run `{Commands.Name} login` again.");
     }
 
     // Development-only shortcut that the API enables with Auth:AllowDevLogin.
@@ -167,7 +167,7 @@ public sealed class AcademyApi(HttpClient http)
         {
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
-                throw new UnauthorizedAccessException("Your sign-in expired. Run `aspire-academy login` again.");
+                throw new UnauthorizedAccessException($"Your sign-in expired. Run `{Commands.Name} login` again.");
             }
             if (!response.IsSuccessStatusCode)
             {

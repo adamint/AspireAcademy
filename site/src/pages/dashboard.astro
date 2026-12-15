@@ -89,7 +89,7 @@ const trackData = tracks.map((track) => ({
           const passed = current.challenges.filter((id) => profile.challenges.includes(id)).length;
           progress.textContent = `${completed} of ${current.lessons.length} lessons complete · ${passed} of ${current.challenges.length} challenges passed`;
         }
-        syncState.textContent = `Showing synced progress for ${profile.login}. Run aspire-academy login to sync local challenge results.`;
+        syncState.textContent = `Showing synced progress for ${profile.login}. Run dotnet .academy/academy.cs login to sync local challenge results.`;
         break;
       }
       case 'expired':

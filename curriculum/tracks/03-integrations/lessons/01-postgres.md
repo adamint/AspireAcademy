@@ -22,4 +22,4 @@ No. The database can accept connections while the job is still creating its sche
 
 That's **startup vs. runtime**: [`WaitForCompletion`](https://aspire.dev/fundamentals/database-patterns/) gates local startup on a successful exit. It doesn't re-run the job on a later outage or add a deployment migration step. This sample keeps a startup initializer for modes that don't run the local seed. A production schema change needs its own rollout and rollback plan.
 
-Run `aspire-academy check` from the workspace. It checks the dependency graph, edits product 5 in PostgreSQL, then reads the list and detail. The rows have to exist before the edit; returning a copy of the seed won't reflect the changed price.
+Run `dotnet .academy/academy.cs check` from the workspace root. It checks the dependency graph, edits product 5 in PostgreSQL, then reads the list and detail. The rows have to exist before the edit; returning a copy of the seed won't reflect the changed price.

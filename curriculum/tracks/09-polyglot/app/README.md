@@ -8,4 +8,4 @@ Use Node.js 22.12 or newer (or 20.19+ on the 20.x line) with npm. The recommenda
 aspire run
 ```
 
-Run `aspire-academy task` to see what this track asks you to do next.
+Run `dotnet ../.academy/academy.cs task` to see what this track asks you to do next.

@@ -146,7 +146,7 @@ cf_rule http_config_settings "$(jq -nc --arg h "$API_DOMAIN" '{
   action: "set_config", action_parameters: {ssl: "strict"}}')"
 
 # The free plan gets one rate limiting rule, counted per IP per data center over 10 seconds.
-# A page makes a few API calls and `aspire-academy check` makes one, so this only trips on
+# A page makes a few API calls and `check` makes one, so this only trips on
 # bursts. The API's own per-IP limits still apply behind it.
 cf_rule http_ratelimit "$(jq -nc '{
   ref: "academy_api_ratelimit", description: "Rate limit /api/ and /auth/",

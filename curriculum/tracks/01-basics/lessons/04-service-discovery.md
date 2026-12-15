@@ -35,4 +35,4 @@ The startup gate already opened, so `web` can stay alive while its request to `a
 </details>
 </div>
 
-Run `aspire-academy check`. It renames a product, then makes the catalog route unavailable. Compare the storefront's response with its liveness probe after the failure.
+Run `dotnet .academy/academy.cs check`. It renames a product, then makes the catalog route unavailable. Compare the storefront's response with its liveness probe after the failure.

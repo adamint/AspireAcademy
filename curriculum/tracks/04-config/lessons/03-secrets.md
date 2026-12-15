@@ -26,4 +26,4 @@ aspire secret set Parameters:payments-key --apphost Bazaar.AppHost/Bazaar.AppHos
 
 Local [user secrets](https://aspire.dev/reference/cli/commands/aspire-secret-set/) are not encrypted; use your deployment's secret store outside local development. This key is optional because the catalog can start without payments. The [reporting lab](/tracks/config/04-connection-string/) deals with optional inputs and runtime failure separately.
 
-Run `aspire-academy check`; it tests the exact response with a populated key and again with whitespace.
+Run `dotnet .academy/academy.cs check`; it tests the exact response with a populated key and again with whitespace.

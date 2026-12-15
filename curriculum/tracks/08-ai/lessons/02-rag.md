@@ -22,4 +22,4 @@ No. Readiness says Qdrant can accept requests. The API needs the worker to exit 
 
 Only send retrieved text to chat if a candidate clears the threshold. Assign `productIds` from the row returned by Qdrant, not from generated text. Keep policy in a fixed system message and serialize the question and record as JSON in the user message. The lab fixture adds a vase with an instruction in its name before indexing. The fake follows it only if you promote it to the system message. That proves where the content went, not that a real model will always ignore it. Filter records by access before retrieval results reach the model, and enforce tool permissions in code.
 
-Run `aspire-academy check`. Compare two ordinary catalog queries, the vase, and a miss. A plausible answer on the miss is a bug, not better model quality.
+Run `dotnet .academy/academy.cs check`. Compare two ordinary catalog queries, the vase, and a miss. A plausible answer on the miss is a bug, not better model quality.

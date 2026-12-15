@@ -26,4 +26,4 @@ No. The failure ratio is 100%, but no 30-second sampling window will reach 100 a
 </details>
 </div>
 
-Run `aspire-academy check`. Set the supplier to `none` without resetting stats and watch successful calls resume without replacing either process.
+Run `dotnet .academy/academy.cs check`. Set the supplier to `none` without resetting stats and watch successful calls resume without replacing either process.

@@ -23,7 +23,7 @@ You don't need a GitHub OAuth app for local work. Under `aspire run`, the site's
 curl -X POST http://localhost:<api-port>/auth/dev -H 'content-type: application/json' -d '{"login":"ada"}'
 ```
 
-To point the tool at your local API:
+To point the grader at your local API:
 
 ```bash
 export ASPIRE_ACADEMY_API=http://localhost:<api-port>
@@ -42,7 +42,7 @@ aspire secret set Parameters:github-client-secret <client secret>
 ```
 apphost.cs                      Aspire 17 AppHost: Cosmos DB, the API and the site
 site/                           Astro + Starlight site; lessons come from curriculum/
-AspireAcademy.Tool/             The aspire-academy .NET tool (CLI and MCP server)
+AspireAcademy.Tool/             The grader: CLI and MCP server, shipped as source in the workspace branch
 AspireAcademy.Grader.Runner/    Grader code compiled into the learner's check project
 AspireAcademy.Api/              Minimal API: auth, progress, milestones
 AspireAcademy.ServiceDefaults/  OpenTelemetry, health checks and resilience
@@ -57,7 +57,7 @@ AspireAcademy.Tool.Tests/       Tool tests, plus every challenge's solutions
 AspireAcademy.Api.Tests/        API tests with an in-memory store and fake GitHub
 ```
 
-The tool, the API and the site all read `curriculum/`. The tool bundles it into the package, the API copies the YAML and Markdown into its output, and the site builds lessons into static pages.
+The grader, the API and the site all read `curriculum/`. The workspace branch carries it next to the grader, the API copies the YAML and Markdown into its output, and the site builds lessons into static pages.
 
 ## Tests
 
@@ -108,23 +108,27 @@ Grade behavior, not the look of the wiring. A check list that a plausible wrong 
 - `artifact` takes a `path` relative to the publish output, like `docker-compose.yaml`. Use `contains` or `notContains` for text and `yaml` for comparisons by JSON Pointer (same rules as `http`'s `json`). `present: false` requires that the file doesn't exist, or, if `yaml` is set, that none of the listed pointers exists in the file.
 - In `mode: deploy`, the grader builds and deploys a separate Compose project and tears it down afterward. An `http` check uses `resource` and (optionally) `endpoint` to find the service's published host port; a port published only on the Compose network isn't enough.
 - `tests` takes `mutants`: folder names under the challenge's `mutants/`. Each folder overlays a copy of the learner's workspace to put a bug in the app. Tests must pass in an unmodified copy and fail inside the test body on each mutant; a busted fixture doesn't count. Put a one-line description in `mutant.txt`; the learner sees it if their tests miss the bug.
-- Routes that only the checks use (say, one that changes a price so an `http` check can tell whether the cache served stale data) go in `Bazaar.Api/AcademyFixtures.cs`, which the app calls through `app.MapAcademyFixtures()`. `aspire-academy start` refreshes shipped fixture files there and in the `Bazaar.Supplier` and `Bazaar.FakeModel` projects. Don't put an ordinary `starter/` file over anything the learner edits: when a workspace switches challenges, a provided file only replaces the learner's copy if they haven't changed it.
+- Routes that only the checks use (say, one that changes a price so an `http` check can tell whether the cache served stale data) go in `Bazaar.Api/AcademyFixtures.cs`, which the app calls through `app.MapAcademyFixtures()`. `start` refreshes shipped fixture files there and in the `Bazaar.Supplier` and `Bazaar.FakeModel` projects. Don't put an ordinary `starter/` file over anything the learner edits: when a workspace switches challenges, a provided file only replaces the learner's copy if they haven't changed it.
 - `wrongFails` in `challenge.yaml` maps a `wrong/` folder to exactly the check IDs it fails. Both `check` and `verify` skip runtime checks after a failed model check. Don't list skipped checks in `wrongFails`; use a separate wrong variant if you want to exercise runtime behavior.
-- Starting a challenge in another track creates a sibling folder (`bazaar-<track>`) from that track's `app/`. `start --reset` instead replaces the workspace in place, moving the old files to the printed `.aspire-academy/backup-*` folder first.
+- Starting a challenge in another track creates that track's folder (`<workspace>/<track>/`, like `basics/`) from its `app/`.
 
 ### Maintainer grading commands
 
-`aspire-academy check` builds and runs code in the printed workspace as your user, including in MCP. Check only workspaces you trust. Use `check --quick` for model checks without recording a pass.
+`check` builds and runs the track's code as your user, including in MCP. Check only code you trust. Use `check --quick` for model checks without recording a pass.
 
-Run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build of the tool at your edits.
+From the repo, run `dotnet run --project AspireAcademy.Tool -- verify <id>` to grade one challenge's solution and wrong solutions. Set `ASPIRE_ACADEMY_CURRICULUM=$PWD/curriculum` to point a local build at your edits.
+
+## The workspace branch
+
+Learners clone the `workspace` branch, not `main`. `deploy/build-workspace.sh` generates it from `main`: the grader source in `.academy/`, the curriculum and the MCP configs for VS Code and Claude Code. `.github/workflows/workspace.yml` publishes it after CI passes on `main`. Don't edit the branch by hand.
 
 ## Deploying
 
 `deploy/deploy.sh` deploys everything and is safe to rerun. It checks the subscription and secrets, sets up Cloudflare (SSL, a rate limit, AI crawler blocking), runs `aspire deploy` for the API and Cosmos DB, checks the API is capped at one replica, puts `api.learnaspire.dev` behind Cloudflare, deploys the site to Static Web Apps, smoke checks both and binds the custom domains. The comments at the top list the secrets it needs.
 
-The Deploy workflow runs the same script after CI passes on `main`, once the `DEPLOY_ENABLED` variable is `true`. To publish the tool, push a `tool-v<version>` tag.
+The Deploy workflow runs the same script after CI passes on `main`, once the `DEPLOY_ENABLED` variable is `true`.
 
 ## Style
 
 - It's "Aspire", never ".NET Aspire". Aspire is polyglot, so keep copy language-neutral where you can.
-- Lessons are practical: say what you're building, show the change, end with a "Try it" step that runs `aspire-academy check`.
+- Lessons are practical: say what you're building, show the change, end with a "Try it" step that runs `dotnet .academy/academy.cs check`.

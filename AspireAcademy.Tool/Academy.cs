@@ -9,7 +9,7 @@ namespace AspireAcademy.Tool;
 
 // Everything the CLI and the MCP server can do. Methods return plain text so both can share it.
 // rememberLastWorkspace is for the MCP server: AI clients often launch it outside the learner's workspace.
-public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi? api = null, bool rememberLastWorkspace = false)
+public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi? api = null, bool rememberLastWorkspace = false, string? academyRoot = null)
 {
     readonly AcademyApi api = api ?? AcademyApi.Create();
     string? activeWorkspace;
@@ -35,9 +35,35 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         {
             return new(launch, FromLaunch: true);
         }
-        return rememberLastWorkspace && LocalProgress.Load().LastWorkspace is { } last && LearnerWorkspace.At(last) is { } saved
-            ? new(saved, FromLaunch: false)
+        if (rememberLastWorkspace && LocalProgress.Load().LastWorkspace is { } last && LearnerWorkspace.At(last) is { } saved
+            && (academyRoot is null || IsWithin(academyRoot, saved.Root)))
+        {
+            return new(saved, FromLaunch: false);
+        }
+        return academyRoot is null ? null : NewestTrackWorkspace(academyRoot) is { } newest ? new(newest, FromLaunch: false) : null;
+    }
+
+    // Run from the academy root: the track folder the learner used last.
+    static LearnerWorkspace? NewestTrackWorkspace(string root)
+    {
+        if (LocalProgress.Load().LastWorkspace is { } last && IsWithin(root, last) && LearnerWorkspace.At(last) is { } remembered)
+        {
+            return remembered;
+        }
+        return Directory.Exists(root)
+            ? Directory.EnumerateDirectories(root)
+                .Select(dir => Path.Combine(dir, LearnerWorkspace.MarkerFile))
+                .Where(File.Exists)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Select(marker => LearnerWorkspace.At(Path.GetDirectoryName(marker)!))
+                .FirstOrDefault(w => w is not null)
             : null;
+    }
+
+    static bool IsWithin(string root, string path)
+    {
+        var relative = Path.GetRelativePath(WorkspacePaths.FullPath(root), WorkspacePaths.FullPath(path));
+        return relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) && !Path.IsPathRooted(relative);
     }
 
     static bool SameWorkspace(string left, string right) =>
@@ -68,7 +94,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
             }
             text.AppendLine();
         }
-        text.Append("Start one with: aspire-academy start <id>");
+        text.Append($"Start one with: {Commands.Name} start <id>");
         return text.ToString();
     }
 
@@ -82,8 +108,8 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         if (challenge is null)
         {
             return (false, id is null
-                ? "No unfinished challenges. Run `aspire-academy list` to pick one to revisit."
-                : $"Unknown challenge '{id}'. Run `aspire-academy list` to see them.");
+                ? $"No unfinished challenges. Run `{Commands.Name} list` to pick one to revisit."
+                : $"Unknown challenge '{id}'. Run `{Commands.Name} list` to see them.");
         }
 
         if (workspace is not null && !reset
@@ -93,7 +119,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
             {
                 return (false, $"{workspace.Root} is a workspace for the {currentTrack.Title} track. Pick a new folder for '{challenge.Id}'.");
             }
-            var sibling = Path.Combine(Path.GetDirectoryName(workspace.Root)!, $"{LearnerWorkspace.DefaultFolder}-{challenge.Track.Id}");
+            var sibling = Path.Combine(Path.GetDirectoryName(workspace.Root)!, challenge.Track.Id);
             if (LearnerWorkspace.At(sibling) is { } existing)
             {
                 return Switch(existing, challenge, $"This challenge is in another track, so it uses {sibling}.\n{ChangeDirectoryCommand(sibling)}\n");
@@ -105,7 +131,12 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
             return Switch(workspace, challenge, "");
         }
 
-        var root = workspace?.Root ?? target ?? Path.Combine(workingDirectory, LearnerWorkspace.DefaultFolder);
+        var trackFolder = Path.Combine(academyRoot ?? workingDirectory, challenge.Track.Id);
+        if (workspace is null && target is null && LearnerWorkspace.At(trackFolder) is { } existingTrack && !reset)
+        {
+            return Switch(existingTrack, challenge, "");
+        }
+        var root = workspace?.Root ?? target ?? trackFolder;
         return Create(root, challenge, existingWorkspace: workspace is not null, note: "");
     }
 
@@ -140,7 +171,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
         return (true, $"""
             {note}Switched {workspace.Root} to '{challenge.Id}'. Your own code is kept.
-            {provided}To start from this challenge's starter code instead, run: aspire-academy start {challenge.Id} --reset
+            {provided}To start from this challenge's starter code instead, run: {Commands.Name} start {challenge.Id} --reset
 
             {Task(challenge)}
             """);
@@ -164,8 +195,8 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         {
             throw new IOException($"Couldn't reset {root}. Your previous files are in {backup}.", e);
         }
-        var gitMarker = Path.Combine(root, ".git");
-        var gitNote = !File.Exists(gitMarker) && !Directory.Exists(gitMarker) ? Materializer.InitializeGit(root) : null;
+        // A cloned workspace is already a git repository, so only a standalone folder gets its own.
+        var gitNote = !InsideGitRepository(root) ? Materializer.InitializeGit(root) : null;
         var backupNote = backup is null ? "" : $"Previous files moved to {backup}.\n";
         return (true, $"""
             {note}{backupNote}Created {root} with the starter for '{challenge.Id}'.
@@ -173,6 +204,19 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
 
             {Task(challenge)}
             """);
+    }
+
+    static bool InsideGitRepository(string path)
+    {
+        for (var dir = new DirectoryInfo(path); dir is not null; dir = dir.Parent)
+        {
+            var marker = Path.Combine(dir.FullName, ".git");
+            if (File.Exists(marker) || Directory.Exists(marker))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     string ChangeDirectoryCommand(string root)
@@ -216,7 +260,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
             text.AppendLine($"Lesson: {Catalog.LessonUrl(challenge.Track, lesson)}");
         }
         text.AppendLine();
-        text.Append("When you're ready, run: aspire-academy check");
+        text.Append($"When you're ready, run: {Commands.Name} check");
         return text.ToString();
     }
 
@@ -241,7 +285,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
         if (shown < challenge.Hints.Count)
         {
-            text.Append("Run `aspire-academy hint` again for the next one.");
+            text.Append($"Run `{Commands.Name} hint` again for the next one.");
         }
         return text.ToString().TrimEnd();
     }
@@ -279,7 +323,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
     public async Task<string?> SyncAsync(CancellationToken ct = default) =>
         Credentials.Load() is { } credentials
             ? await SyncAsync(credentials, ct)
-            : "Run `aspire-academy login` to sync your progress to learnaspire.dev.";
+            : $"Run `{Commands.Name} login` to sync your progress to learnaspire.dev.";
 
     async Task<string?> SyncAsync(Credentials credentials, CancellationToken ct)
     {
@@ -287,14 +331,14 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         if (credentials.AccountKey is not { } account)
         {
             return local.Passes.Count == 0 ? null
-                : "Run `aspire-academy login` again to sync. Your progress is saved here.";
+                : $"Run `{Commands.Name} login` again to sync. Your progress is saved here.";
         }
         var previousSync = local.SyncedByAccount.GetValueOrDefault(account);
         var pending = local.Passes.Where(pass => previousSync?.Contains(pass.Key) != true).ToList();
         var legacy = local.Passed.Keys.Any(id => !local.Passes.ContainsKey(id));
         if (pending.Count == 0)
         {
-            return legacy ? "Run `aspire-academy check` again to sync passes recorded by an older tool." : null;
+            return legacy ? $"Run `{Commands.Name} check` again to sync passes recorded by an older tool." : null;
         }
         var xp = 0;
         var achievements = new List<string>();
@@ -352,7 +396,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
         if (rejected.Count > 0)
         {
-            lines.Add($"learnaspire.dev didn't count {string.Join(", ", rejected)} as passed. Its checks may have changed: update with `dotnet tool update -g AspireAcademy.Tool` and run `aspire-academy check` again.");
+            lines.Add($"learnaspire.dev didn't count {string.Join(", $", rejected)} as passed. Its checks may have changed: update with `{Commands.Name} sync` and run `{Commands.Name} check` again.");
         }
         if (failed.Count > 0 || budget.IsCancellationRequested)
         {
@@ -361,7 +405,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         }
         if (legacy)
         {
-            lines.Add("Run `aspire-academy check` again to sync passes recorded by an older tool.");
+            lines.Add($"Run `{Commands.Name} check` again to sync passes recorded by an older tool.");
         }
         return lines.Count > 0 ? string.Join(Environment.NewLine, lines) : null;
     }
@@ -414,19 +458,19 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         var passed = report.Results.Count(r => r.Passed);
         if (report.Quick)
         {
-            text.Append($"{passed}/{report.Results.Count(r => !r.Skipped)} quick checks passed. Quick checks don't record a pass; run `aspire-academy check` for the full check.");
+            text.Append($"{passed}/{report.Results.Count(r => !r.Skipped)} quick checks passed. Quick checks don't record a pass; run `{Commands.Name} check` for the full check.");
         }
         else if (report.Passed)
         {
             text.Append($"All {passed} checks passed. '{challenge.Id}' is done (+{challenge.Xp} XP).");
             if (catalog.Next(challenge) is { } next)
             {
-                text.Append($"\nNext up: aspire-academy start {next.Id}");
+                text.Append($"\nNext up: {Commands.Name} start {next.Id}");
             }
         }
         else
         {
-            text.Append($"{passed}/{report.Results.Count} checks passed. Fix the failures above and run `aspire-academy check` again.");
+            text.Append($"{passed}/{report.Results.Count} checks passed. Fix the failures above and run `{Commands.Name} check` again.");
         }
         return text.ToString();
     }
@@ -436,7 +480,7 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         var text = Status();
         if (Credentials.Load() is not { } credentials)
         {
-            return $"{text}\nNot signed in. Run `aspire-academy login` to sync progress to learnaspire.dev.";
+            return $"{text}\nNot signed in. Run `{Commands.Name} login` to sync progress to learnaspire.dev.";
         }
         try
         {
@@ -469,13 +513,13 @@ public sealed class Academy(Catalog catalog, string workingDirectory, AcademyApi
         {
             text.AppendLine($"No workspace found from launch folder: {LaunchDirectory}");
             text.AppendLine("Current challenge: none");
-            text.AppendLine("Start one with `aspire-academy start <id>`.");
+            text.AppendLine($"Start one with `{Commands.Name} start <id>`.");
         }
         var next = NextUnfinished(progress, workspace);
         if (next is not null)
         {
             text.AppendLine($"Next up: {next.Title}");
-            text.Append($"Run: aspire-academy start {next.Id}");
+            text.Append($"Run: {Commands.Name} start {next.Id}");
         }
         return text.ToString().TrimEnd();
     }
