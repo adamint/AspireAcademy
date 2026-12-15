@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "aspire-academy": {
+      "type": "stdio",
+      "command": "dotnet",
+      "args": ["${workspaceFolder}/.academy/academy.cs", "mcp"]
+    }
+  }
+}

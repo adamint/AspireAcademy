@@ -1,0 +1,55 @@
+id: config-environments
+title: Run the same Bazaar in Staging
+order: 5
+xp: 150
+summary: Give Staging its own storefront label without forking application code or dependencies.
+lesson: 05-environments
+mode: run
+principles: [config-drift, dev-prod-parity, twelve-factor-config]
+task: |
+  - Keep the existing Development launch profiles and the `Bazaar` storefront label.
+  - Add a `staging` launch profile in Bazaar.AppHost that selects the named environment `Staging` and keeps the AppHost's HTTPS configuration. Start it with `aspire run --launch-profile staging`.
+  - Under that profile, the same storefront shows `Bazaar Staging` as its heading. Set the non-secret value in environment-specific AppHost settings and keep the existing parameter reference to `web`. Don't change the services or add a staging branch in application code.
+  - Both runs must serve the real catalog from PostgreSQL.
+hints:
+  - The storefront doesn't need to know why its name changed. Change the value at the point that already supplies it.
+  - Put the profile under Bazaar.AppHost/Properties and the settings beside Bazaar.AppHost/appsettings.json, not in Bazaar.Web.
+  - .NET loads `appsettings.{EnvironmentName}.json` over the shared file. Select the host environment with `DOTNET_ENVIRONMENT` in the launch profile.
+  - In `appsettings.Staging.json`, override `Parameters:store-name` with `Bazaar Staging`. Copy the `https` launch profile and set both `DOTNET_ENVIRONMENT` and `ASPNETCORE_ENVIRONMENT` to `Staging` on the copy.
+docs:
+  - title: Environments
+    url: https://aspire.dev/deployment/environments/
+wrongFails:
+  http-staging-profile: [environment-behavior]
+  misplaced-override: [environment-behavior]
+  shared-override: [environment-behavior]
+  profile-still-development: [environment-behavior]
+  staging-catalog-misconfigured: [environment-behavior]
+parameters:
+  store-name: Bazaar Release Candidate
+checks:
+  - id: storefront-keeps-parameter
+    name: The web endpoint still gets its label from the AppHost parameter
+    type: env
+    resource: web
+    variable: Store__Name
+    value: Bazaar Release Candidate
+    hint: Leave the parameter reference on `web`. Change where the value comes from, not which code reads it.
+  - id: storefront-keeps-api
+    name: The storefront still references the API
+    type: reference
+    from: web
+    to: api
+    hint: Keep the same dependency graph when you switch profiles.
+  - id: api-keeps-postgres-catalog
+    name: The API still references the PostgreSQL catalog
+    type: reference
+    from: api
+    to: catalogdb
+    hint: Staging changes the setting, not which database stores the catalog.
+  - id: environment-behavior
+    name: Development keeps its label and Staging serves the storefront with real catalog data
+    type: tests
+    path: Bazaar.EnvironmentChecks/Bazaar.EnvironmentChecks.csproj
+    minTests: 2
+    hint: Check the profile and AppHost settings, then confirm the Staging storefront loads products from PostgreSQL.

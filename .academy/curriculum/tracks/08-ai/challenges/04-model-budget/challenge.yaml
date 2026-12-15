@@ -1,0 +1,56 @@
+id: ai-model-budget
+title: Budget model requests
+order: 4
+xp: 175
+summary: Handle provider quota and latency without multiplying calls or serving failed responses from cache.
+lesson: 04-model-budget
+principles: [partial-failure, timeouts, retries-backoff-jitter, cache-staleness]
+task: |
+  Give `POST /assistant/products` one 2.5-second budget covering retrieval, chat and retry delay.
+  Return 504 on deadline and 503 on provider failure. Preserve caller cancellation.
+  Disable SDK retries so a 429 with a valid `Retry-After` is retried at most once, after the provider's delay plus
+  positive jitter, and only if the delay fits the remaining budget. Don't retry a 500.
+
+  Limit in-flight uncached requests to two per API process; reject excess requests with 429 and `Retry-After`.
+  Cache a successful grounded answer for the trimmed prompt for 30 seconds; bound the cache and don't cache failures
+  or misses. A cache hit must not consume an embedding or chat call.
+hints:
+  - The provider's retry timer and your timeout spend the same budget. One layer should own retries, not two.
+  - Keep caching and admission around the whole retrieval pipeline. Keep retry around chat only so it doesn't re-embed.
+  - Use `ClientRetryPolicy(0)`, a linked `CancellationTokenSource`, and `RetryConditionHeaderValue.TryParse`.
+  - An immediate `SemaphoreSlim.WaitAsync(0, token)` bounds work without queuing. Release the permit in a `finally`.
+checks:
+  - { id: quota-setup, name: Provider rate-limits the first attempt, type: http, resource: fake-model, path: /faults, method: POST, body: '{"mode":"rate-limit","failFirst":1}' }
+  - id: quota-recovered
+    name: One retry recovers the answer
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"Brass desk lamp"}'
+    json: { /answerText: "Catalog: 4: Brass desk lamp" }
+  - id: quota-spacing
+    name: Two chat attempts respect Retry-After without re-embedding
+    type: http
+    resource: fake-model
+    path: /faults/stats
+    json: { /chatCalls: "2", /embeddingCalls: "1", /honoredRetryAfter: "true" }
+  - { id: cache-setup, name: Model counters are reset, type: http, resource: fake-model, path: /faults, method: POST, body: '{"mode":"none"}' }
+  - { id: cache-prime, name: First prompt retrieves and generates, type: http, resource: api, path: /assistant/products, method: POST, body: '{"text":"Cast iron skillet"}', json: { /productIds: "[5]" } }
+  - { id: cache-hit, name: Repeated prompt returns the same grounded answer, type: http, resource: api, path: /assistant/products, method: POST, body: '{"text":" Cast iron skillet "}', json: { /productIds: "[5]" } }
+  - { id: cache-saves-calls, name: Only one embedding and chat call for the repeated prompt, type: http, resource: fake-model, path: /faults/stats, json: { /chatCalls: "1", /embeddingCalls: "1" } }
+  - { id: long-quota-setup, name: Provider asks for a delay beyond the deadline, type: http, resource: fake-model, path: /faults, method: POST, body: '{"mode":"rate-limit","retryAfterSeconds":7}' }
+  - { id: reject-long-quota, name: Fails without waiting for a retry it cannot afford, type: http, resource: api, path: /assistant/products, method: POST, body: '{"text":"Walnut desk organizer"}', status: 503, maxSeconds: 2 }
+  - { id: no-long-quota-retry, name: Provider receives just one attempt for the long quota delay, type: http, resource: fake-model, path: /faults/stats, json: { /chatCalls: "1" } }
+  - { id: slow-setup, name: Provider waits longer than the request budget, type: http, resource: fake-model, path: /faults, method: POST, body: '{"mode":"slow","delayMs":5000}' }
+  - { id: deadline, name: Cold request returns 504 within its budget, type: http, resource: api, path: /assistant/products, method: POST, body: '{"text":"Ceramic pour-over set"}', status: 504, maxSeconds: 3.5 }
+  - { id: error-setup, name: Provider now returns 500, type: http, resource: fake-model, path: /faults, method: POST, body: '{"mode":"error"}' }
+  - { id: graceful-failure, name: Uncached provider error returns 503, type: http, resource: api, path: /assistant/products, method: POST, body: '{"text":"Wool throw blanket"}', status: 503 }
+  - { id: catalog-survives, name: The normal catalog works even when chat is down, type: http, resource: api, path: /products/3, json: { /id: "3" } }
+  - { id: no-error-retry, name: A 500 isn't retried, type: http, resource: fake-model, path: /faults/stats, json: { /chatCalls: "1" } }
+  - { id: recover-setup, name: Provider is ready again, type: http, resource: fake-model, path: /faults, method: POST, body: '{"mode":"none"}' }
+  - { id: recover-uncached, name: Deadline was not cached, type: http, resource: api, path: /assistant/products, method: POST, body: '{"text":"Ceramic pour-over set"}', json: { /productIds: "[2]" } }
+wrongFails:
+  immediate-retry: [quota-spacing]
+  skip-cache: [cache-saves-calls]
+  deadline-permitted-to-slip: [deadline, reject-long-quota, no-long-quota-retry]

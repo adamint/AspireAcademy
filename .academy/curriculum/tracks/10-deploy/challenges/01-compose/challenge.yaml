@@ -1,0 +1,152 @@
+id: deploy-compose
+title: Publish Bazaar for Docker Compose
+order: 1
+xp: 100
+summary: Add a Docker Compose target and keep the storefront reachable from outside the Compose network.
+lesson: 01-compose
+mode: publish
+principles: [dev-prod-parity, disposability]
+task: |
+  Publish to Docker Compose using a target named `compose`. Only `web` should publish a host port among the Bazaar services. Keep `api` available to `web`, and `pgweb` available only in local runs.
+
+  On cold start, `api` and `worker` need a ready `postgres` service, not just a started container. Keep the named database volume and the existing broker waits. The worker's external-broker setting must still suppress the injected broker connection in publish mode.
+
+  Compare the generated `docker-compose.yaml` with the AppHost. Don't start the stack yet.
+hints:
+  - "A logical database is not a Compose service. Check which runtime process can actually report its readiness."
+  - "Compare the postgres, catalogdb, api and worker declarations in Bazaar.AppHost, then inspect ComposeReadiness.cs."
+  - "The Docker integration provides AddDockerComposeEnvironment; the supplied WithPostgresReadiness callback turns an emitted postgres dependency into service_healthy."
+  - "Call builder.AddDockerComposeEnvironment(\"compose\").WithPostgresReadiness(), keep pgweb inside IsRunMode, and preserve .WaitFor(catalogdb) on both database clients."
+docs:
+  - title: Deploy to Docker Compose
+    url: https://aspire.dev/deployment/docker-compose/
+  - title: Aspire deployment overview
+    url: https://aspire.dev/deployment/overview/
+parameters:
+  worker-broker: external
+checks:
+  - id: compose-target
+    name: The publish model contains a Docker Compose environment named compose
+    type: resource
+    resource: compose
+    kind: dockerComposeEnvironment
+    hint: Check the name of the deployment target and whether it is added during publish.
+  - id: storefront-external
+    name: The storefront's HTTP endpoint is external in the publish model
+    type: endpoint
+    resource: web
+    endpoint: http
+    scheme: http
+    external: true
+    hint: Check the web project's HTTP endpoint and whether it is marked external.
+  - id: api-internal
+    name: The API's HTTP endpoint remains internal in the publish model
+    type: endpoint
+    resource: api
+    endpoint: http
+    scheme: http
+    external: false
+    hint: Keep the API's existing HTTP endpoint available inside the Compose network.
+  - id: api-has-no-external-endpoints
+    name: No API endpoint is marked external
+    type: endpoint
+    resource: api
+    external: true
+    present: false
+    hint: Look for an extra HTTPS, debug or other external endpoint on api, not just its http endpoint.
+  - id: storefront-keeps-api-reference
+    name: The storefront still references the internal API
+    type: reference
+    from: web
+    to: api
+    hint: Check service discovery between web and api; it shouldn't need a host port.
+  - id: no-pgweb-in-publish-model
+    name: The publish model does not contain pgweb
+    type: resource
+    resource: pgweb
+    present: false
+    hint: Check which execution mode adds the PostgreSQL browser resource.
+  - id: no-managed-worker-broker-connection
+    name: Compose leaves the external worker broker connection to the deployment
+    type: artifact
+    path: docker-compose.yaml
+    present: false
+    yaml:
+      /services/worker/environment/ConnectionStrings__messaging: ""
+    hint: Keep WithDeploymentBroker on worker instead of adding a direct reference to messaging.
+  - id: api-waits-for-catalog
+    name: API startup waits for the catalog database
+    type: waitsFor
+    from: api
+    to: catalogdb
+    hint: Keep the wait for the logical database; Aspire also adds the wait for its parent.
+  - id: worker-waits-for-catalog
+    name: Worker startup waits for the catalog database
+    type: waitsFor
+    from: worker
+    to: catalogdb
+    hint: The worker needs PostgreSQL to persist processed orders.
+  - id: worker-waits-for-broker
+    name: The worker keeps its existing broker startup dependency
+    type: waitsFor
+    from: worker
+    to: messaging
+    hint: Keep the mode-independent worker wait when changing how the broker connection is supplied.
+  - id: web-waits-for-api
+    name: The storefront keeps its API startup dependency
+    type: waitsFor
+    from: web
+    to: api
+    hint: Check the startup edge as well as the service discovery reference.
+  - id: postgres-keeps-data
+    name: PostgreSQL keeps its named writable data volume
+    type: volume
+    resource: postgres
+    path: /var/lib/postgresql
+    hint: A recreated PostgreSQL container needs the same backing volume.
+  - id: compose-storefront-ingress
+    name: The generated storefront publishes its HTTP port
+    type: artifact
+    path: docker-compose.yaml
+    yaml:
+      /services/web/ports/0: '${WEB_PORT}'
+      /services/web/depends_on/api/condition: service_started
+    hint: Inspect the web service in the generated file, including its ports and dependency on api.
+  - id: compose-internal-services
+    name: Compose does not publish host ports for the internal services
+    type: artifact
+    path: docker-compose.yaml
+    present: false
+    yaml:
+      /services/api/ports: ""
+      /services/postgres/ports: ""
+      /services/cache/ports: ""
+      /services/messaging/ports: ""
+      /services/worker/ports: ""
+      /services/pgweb: ""
+    hint: Compare each service's emitted ports, not just the model's endpoint flags.
+  - id: compose-postgres-readiness
+    name: Compose probes PostgreSQL and waits for it before starting its clients
+    type: artifact
+    path: docker-compose.yaml
+    yaml:
+      /services/postgres/healthcheck/test/1: pg_isready
+      /services/postgres/healthcheck/test/3: '127.0.0.1'
+      /services/postgres/environment/POSTGRES_DB: catalogdb
+      /services/api/depends_on/postgres/condition: service_healthy
+      /services/worker/depends_on/postgres/condition: service_healthy
+      /services/worker/depends_on/messaging/condition: service_started
+    hint: Read postgres.healthcheck and the two clients' depends_on entries in the artifact.
+  - id: compose-postgres-volume
+    name: The generated stack mounts writable PostgreSQL storage
+    type: artifact
+    path: docker-compose.yaml
+    yaml:
+      /services/postgres/volumes/0/type: volume
+      /services/postgres/volumes/0/target: /var/lib/postgresql
+      /services/postgres/volumes/0/read_only: "false"
+    hint: Check the emitted mount, not the lifetime of the PostgreSQL process.
+wrongFails:
+  start-order-only: [compose-postgres-readiness]
+  api-published-by-callback: [compose-internal-services]
+  unconditional-worker-broker: [no-managed-worker-broker-connection]

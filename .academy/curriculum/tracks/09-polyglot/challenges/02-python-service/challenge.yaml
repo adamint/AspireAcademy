@@ -1,0 +1,59 @@
+id: polyglot-python-service
+title: Find the missing Python span
+order: 2
+xp: 150
+summary: Follow a request from the Vite storefront into the Bazaar API and find out why the trace ends before Python.
+lesson: 02-python-service
+principles: [trace-propagation]
+mode: run
+parameters:
+  store-name: Bazaar
+task: |
+  `GET /api/recommendations` through `storefront` returns `[2, 4]` in `productIds`, but the trace stops at the Bazaar API.
+
+  Fix `recommendations/main.py`. A call through the storefront must still return those IDs, and the receiving FastAPI server span for `GET /recommendations` must belong to the same trace as `api`. Keep the supplied exporter and resource identity; don't hard-code a collector address or change the API.
+hints:
+  - An exporter sends spans that already exist. What in the receiving process creates a server span from an incoming request?
+  - Compare the SDK setup in `recommendations/telemetry.py` with the FastAPI setup in `recommendations/main.py`.
+  - The OpenTelemetry FastAPI instrumentor extracts the request's trace context. Let it use the tracer provider the starter already configured.
+  - Import `FastAPIInstrumentor` from `opentelemetry.instrumentation.fastapi` and call `FastAPIInstrumentor.instrument_app(app)` after `configure_tracing()`.
+docs:
+  - title: Python integration
+    url: https://aspire.dev/integrations/frameworks/python/
+  - title: Python OpenTelemetry with the Aspire dashboard
+    url: https://aspire.dev/dashboard/standalone-for-python/
+wrongFails:
+  isolated-provider: [python-receives-recommendations, recommendations-cross-language-trace]
+  local-span: [recommendations-cross-language-trace]
+checks:
+  - id: recommendations-ready
+    name: Python is ready for the trace request
+    type: healthy
+    resource: recommendations
+    hint: Check the recommendations logs for an import error or a failed startup.
+  - id: storefront-recommendations
+    name: The storefront serves recommendations from the API
+    type: http
+    resource: storefront
+    endpoint: http
+    path: /api/recommendations
+    json:
+      /productIds: "[2,4]"
+    hint: Leave the Vite proxy and Python route in place. Check that tracing changes don't stop the Python app from serving requests.
+  - id: python-receives-recommendations
+    name: Python exports a span for the recommendations request
+    type: trace
+    resource: recommendations
+    span: GET /recommendations
+    attributes:
+      http.route: /recommendations
+    hint: Check that FastAPI instrumentation uses the provider that has the OTLP exporter.
+  - id: recommendations-cross-language-trace
+    name: The API and Python spans belong to the same trace
+    type: trace
+    resource: recommendations
+    span: GET /recommendations
+    attributes:
+      http.route: /recommendations
+    resources: [api, recommendations]
+    hint: Check whether Python extracts the incoming trace context rather than starting a new root span.

@@ -1,0 +1,1 @@
+Every cold request is admitted even when two model calls are already in flight.

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Microsoft.Extensions.Http.Resilience 10.10.0 marks RemoveAllResilienceHandlers experimental. -->
+    <NoWarn>$(NoWarn);EXTEXP0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Bazaar.ServiceDefaults/Bazaar.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,108 @@
+id: extending-health-and-urls
+title: Show when the preview inbox is ready
+order: 3
+xp: 125
+summary: Give the preview inbox a readiness signal and use it to gate a destructive action.
+lesson: 03-health-and-urls
+mode: run
+principles: [health-vs-readiness, startup-vs-runtime]
+task: |
+  The dashboard link works, but **Clear inbox** can still be enabled when Mailpit can't serve the request.
+
+  - The AppHost probes `mail` at `/readyz` on the `http` endpoint. The dashboard link remains `/`, labeled `Preview inbox`.
+  - `clear-inbox` is available only when `mail` is Running and Healthy. It stays disabled while starting, before a probe result, and when Mailpit is unhealthy.
+  - `api` has no startup wait on `mail`. If Mailpit stops after startup, the preview becomes unavailable but catalog requests still succeed. When Mailpit restarts, the preview recovers without an API restart.
+
+  Keep the existing API integration and fixture intact. Change the readiness and command policy in `AddMailPit`.
+hints:
+  - "A startup event says what happened once. A command needs the latest snapshot."
+  - "Make the readiness and command decisions on `mail` in `AddMailPit`, not on the API's `/health`."
+  - "Use `WithHttpHealthCheck` for the probe, `WithUrlForEndpoint` for the link and `HttpCommandOptions.UpdateState` for availability."
+  - "Select `endpointName: \"http\"` and leave the link's URL alone. Return `Enabled` only for `State?.Text == KnownResourceStates.Running` and `HealthStatus == HealthStatus.Healthy`."
+docs:
+  - title: HTTP health checks for resources
+    url: https://aspire.dev/fundamentals/health-checks/#http-health-checks-for-resources
+  - title: Define custom resource URLs
+    url: https://aspire.dev/fundamentals/custom-resource-urls/
+parameters:
+  store-name: Bazaar preview
+wrongFails:
+  link-without-health-check: [mail-has-health-check]
+  enabled-while-unhealthy: [readiness-policy]
+  liveness-probe: [mail-has-health-check]
+  configuration-only-health: [smtp-client-down]
+checks:
+  - id: mail-has-health-check
+    name: mail has a health check
+    type: healthCheck
+    resource: mail
+    path: /readyz
+    hint: Check whether the AppHost probes Mailpit itself, not the API.
+  - id: api-does-not-wait-for-mail
+    name: The API does not wait for the optional inbox
+    type: waitsFor
+    from: api
+    to: mail
+    present: false
+    hint: A reference supplies the address; the catalog can start without waiting for the inbox.
+  - id: mail-is-healthy
+    name: Mailpit becomes healthy when it starts
+    type: healthy
+    resource: mail
+    hint: Check that Mailpit can respond on its allocated HTTP address and that the readiness probe returns 200.
+  - id: readiness-policy
+    name: The probe, dashboard link and command use their own readiness rules
+    type: tests
+    path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
+    minTests: 10
+    hint: Check the probe path, the link label and destination, and the command's UpdateState callback.
+  - id: stop-mail
+    name: The running inbox can be stopped independently
+    type: invoke
+    resource: mail
+    command: resource-stop
+    hint: Check that mail is still a started container resource the AppHost can stop.
+  - id: smtp-client-down
+    name: The client probe detects that SMTP stopped responding
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email/readiness
+    status: 503
+    within: 8
+    hint: A configured URI or an open proxy socket doesn't establish that an SMTP server answers.
+  - id: preview-without-mail
+    name: A preview fails cleanly while Mailpit is stopped
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email
+    method: POST
+    status: 503
+    maxSeconds: 6
+    hint: Check the send deadline and the preview's failure response, not the AppHost startup order.
+  - id: catalog-without-mail
+    name: The catalog still works while Mailpit is stopped
+    type: http
+    resource: api
+    endpoint: http
+    path: /products/1
+    json:
+      "/id": "1"
+    hint: Don't register the optional SMTP probe as a global API readiness check.
+  - id: start-mail
+    name: Mailpit regains readiness after being started again
+    type: invoke
+    resource: mail
+    command: resource-start
+    hint: The resource must become healthy again on its assigned HTTP endpoint.
+  - id: preview-recovers
+    name: The API can send a preview again without restarting
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email
+    method: POST
+    status: 202
+    within: 10
+    hint: Check how the client gets its SMTP address after the inbox starts again.

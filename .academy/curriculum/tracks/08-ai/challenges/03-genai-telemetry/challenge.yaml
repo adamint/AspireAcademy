@@ -1,0 +1,52 @@
+id: ai-genai-telemetry
+title: Account for model work
+order: 3
+xp: 125
+summary: Find the model span with its input and output usage without exporting the prompt.
+lesson: 03-genai-telemetry
+principles: []
+task: |
+  Instrument the API's `IChatClient` with Microsoft.Extensions.AI OpenTelemetry middleware.
+  Subscribe the API's trace provider to the middleware's activity source (`Bazaar.Model`).
+  Keep the Aspire.OpenAI built-in chat telemetry disabled for this lab, so each call emits one model span.
+  Explicitly disable sensitive data capture. Send `Brass desk lamp` to `/assistant/products` and find the chat operation,
+  the requested/returned `bazaar-chat` model, and the fixture usage (13 input, 7 output tokens).
+hints:
+  - The HTTP client span sees a network request. It doesn't know the model's token usage.
+  - The registration is in ModelEndpoints.cs. Check both the middleware and what ServiceDefaults subscribes to.
+  - 'Compose `UseOpenTelemetry(sourceName: "...")` on the chat builder. Subscribe through `AddSource` with the same name.'
+  - Keep `DisableTracing` true on the Aspire registration, and set the middleware's `EnableSensitiveData` to false so the environment can't enable it.
+checks:
+  - id: generate-answer
+    name: Produces a grounded response
+    type: http
+    resource: api
+    path: /assistant/products
+    method: POST
+    body: '{"text":"Brass desk lamp"}'
+    json: { /answerText: "Catalog: 4: Brass desk lamp" }
+  - id: chat-usage
+    name: Chat span reports model and token counts without message content
+    type: trace
+    resource: api
+    span: chat bazaar-chat
+    attributes:
+      gen_ai.operation.name: chat
+      gen_ai.request.model: bazaar-chat
+      gen_ai.response.model: bazaar-chat
+      gen_ai.usage.input_tokens: "13"
+      gen_ai.usage.output_tokens: "7"
+    absentAttributes: [gen_ai.input.messages, gen_ai.output.messages, gen_ai.system_instructions]
+    within: 12
+  - id: one-chat-span
+    name: One request emits exactly one API chat span
+    type: trace
+    resource: api
+    attributes:
+      gen_ai.operation.name: chat
+    count: 1
+    within: 12
+wrongFails:
+  middleware-without-source: [chat-usage, one-chat-span]
+  sensitive-data: [chat-usage]
+  double-instrumentation: [one-chat-span]

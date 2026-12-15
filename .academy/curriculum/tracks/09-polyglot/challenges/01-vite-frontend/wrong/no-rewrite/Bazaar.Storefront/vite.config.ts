@@ -1,0 +1,15 @@
+import { defineConfig } from 'vite';
+
+const api = process.env.services__api__http__0;
+
+export default defineConfig({
+  server: {
+    strictPort: true,
+    proxy: api ? {
+      '/api/': {
+        target: api,
+        changeOrigin: true,
+      },
+    } : undefined,
+  },
+});

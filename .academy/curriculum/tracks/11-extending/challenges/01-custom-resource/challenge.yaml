@@ -1,0 +1,121 @@
+id: extending-custom-resource
+title: Build a Mailpit integration
+order: 1
+xp: 150
+summary: Build both ends of a local Mailpit integration and prove Bazaar delivers a preview.
+lesson: 01-custom-resource
+mode: run
+principles: [health-vs-readiness]
+task: |
+  A browser opens the inbox over HTTP. Bazaar needs a different connection to send a preview. Build the hosting and client halves of the integration.
+
+  - `AddMailPit` adds a typed `MailPitResource` named `mail`, using `axllent/mailpit:v1.27.4`. Its `smtp` and `http` endpoints target container ports `1025` and `8025`, respectively. Aspire picks both host ports.
+  - In run mode only, `api` receives `ConnectionStrings:mail` from the resource. It must be an `smtp://host:port` URI for the allocated SMTP endpoint. Neither the resource nor the reference belongs in the publish model.
+  - `AddMailPreviewClient` in `Bazaar.Api` configures the supplied client from this connection string. The probe keyed `mail-preview` checks whether SMTP answers, separate from the catalog's `/health`. The inbox captures the preview and the API exports its `mail.preview.send` span from `Bazaar.MailPreview`.
+
+  Leave the transport in `MailPreviewClient.cs`, the Development fixture routes, and `Bazaar.CapstoneChecks` unchanged.
+hints:
+  - "The AppHost supplies the address; the API owns its use. The inbox UI and the SMTP client don't speak the same protocol."
+  - "Put the resource type and hosting extension in Bazaar.AppHost. Call the client extension next to the existing client registrations in Bazaar.Api."
+  - "Use `IResourceWithConnectionString` and `ReferenceExpression` for the typed resource. The API needs `GetConnectionString`, a keyed health service, and an OpenTelemetry source subscription."
+  - "Interpolate `smtp.Property(EndpointProperty.Host)` and `.Port` via `ReferenceExpression.Create`. In the API, use `AddKeyedSingleton<IHealthCheck>` to resolve the client singleton and `WithTracing(t => t.AddSource(MailPreviewClient.ActivitySourceName))`."
+docs:
+  - title: Create a custom hosting integration
+    url: https://aspire.dev/integrations/custom-integrations/hosting-integrations/
+  - title: Create a custom client integration
+    url: https://aspire.dev/integrations/custom-integrations/client-integrations/
+parameters:
+  store-name: Bazaar preview
+wrongFails:
+  fixed-host-ports: [smtp-endpoint, inbox-endpoint]
+  plain-container: [mailpit-resource, smtp-connection-string]
+  uses-http-port: [smtp-client-ready, preview-accepted, preview-captured]
+  ships-preview: [preview-local-only]
+  no-client-telemetry: [smtp-client-trace]
+checks:
+  - id: mailpit-resource
+    name: mail is a custom MailPit resource
+    type: resource
+    resource: mail
+    kind: mailPit
+    hint: Check the resource type registered by AddMailPit, not just the image it runs.
+  - id: smtp-endpoint
+    name: mail has a named SMTP endpoint targeting port 1025 with an assigned host port
+    type: endpoint
+    resource: mail
+    endpoint: smtp
+    port: 0
+    targetPort: 1025
+    hint: Check the SMTP endpoint name and container port. Let Aspire pick the host port.
+  - id: inbox-endpoint
+    name: mail has a named HTTP endpoint targeting port 8025 with an assigned host port
+    type: endpoint
+    resource: mail
+    endpoint: http
+    scheme: http
+    port: 0
+    targetPort: 8025
+    hint: Target Mailpit's web listener over HTTP without setting a fixed host port.
+  - id: api-references-mail
+    name: api references mail
+    type: reference
+    from: api
+    to: mail
+    hint: Look for the connection from api to mail in the run-mode branch.
+  - id: smtp-connection-string
+    name: api receives the mail resource's connection string
+    type: env
+    resource: api
+    variable: ConnectionStrings__mail
+    value: "{mail.connectionString}"
+    hint: Check what you passed to WithReference. Referencing only the SMTP endpoint does not set the connection string.
+  - id: mail-serving
+    name: Mailpit serves its readiness endpoint
+    type: http
+    resource: mail
+    endpoint: http
+    path: /readyz
+    within: 10
+    hint: Check the image and which port inside it serves HTTP.
+  - id: smtp-client-ready
+    name: The API client receives an SMTP greeting
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email/readiness
+    within: 5
+    json:
+      "/status": Healthy
+    hint: Check the keyed health service registration and the address injected into the client.
+  - id: preview-accepted
+    name: The API sends a preview using the supplied SMTP URI
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email
+    method: POST
+    status: 202
+    hint: Check whether the SMTP URI resolves to the allocated smtp address, not the inbox's HTTP address or the container target port.
+  - id: preview-captured
+    name: Mailpit captured the preview for the buyer
+    type: http
+    resource: mail
+    endpoint: http
+    path: /api/v1/messages
+    json:
+      "/messages/0/Subject": Bazaar order preview
+      "/messages/0/To/0/Address": buyer@bazaar.test
+    hint: Check which SMTP server accepted the message. Success from the API alone doesn't prove it reached this inbox.
+  - id: smtp-client-trace
+    name: The API exports a span for the SMTP send
+    type: trace
+    resource: api
+    span: mail.preview.send
+    attributes:
+      network.protocol.name: smtp
+    hint: Check whether the OpenTelemetry tracer subscribes to the mail client's activity source, not just the API's default source.
+  - id: preview-local-only
+    name: The inbox and its connection string stay out of the publish model
+    type: tests
+    path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
+    hint: Check which branch of AppHost.cs adds the inbox and the API's mail reference.

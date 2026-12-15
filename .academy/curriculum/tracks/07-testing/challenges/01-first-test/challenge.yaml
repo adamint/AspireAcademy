@@ -1,0 +1,40 @@
+id: testing-first-test
+title: Test the Bazaar storefront
+order: 1
+xp: 150
+summary: Start Bazaar from an xUnit test and check that the home page displays a seeded product.
+lesson: 01-first-test
+mode: run
+principles: [deterministic-tests]
+task: |
+  Add an AppHost integration test in `Bazaar.Tests`. Keep the named catalog volume by default and use `Bazaar:PersistCatalog=false` to start without it. In the test, use a fresh PostgreSQL catalog, never mount development data, and leave the order worker stopped.
+
+  Share one AppHost through a `BazaarFixture` class fixture. Accept AppHost arguments, wait for `web` with a deadline, and dispose the app on both success and failure. In the `BazaarTests` partial class, prove that GET `/` shows `Walnut desk organizer`.
+
+  With Docker running, run `dotnet .academy/academy.cs check`.
+hints:
+  - "Would your test fail if the page still loaded but the product was missing?"
+  - "Change the mount in `Bazaar.AppHost/AppHost.cs`, and inspect it in `Bazaar.Tests/BazaarFixture.cs` before startup."
+  - "Use `IAsyncLifetime`, `DistributedApplicationTestingBuilder.CreateAsync<Program>`, and `WaitForResourceHealthyAsync`."
+  - "Guard only `WithDataVolume()` with `Bazaar:PersistCatalog` (default `true`). Pass `--Bazaar:PersistCatalog=false` last and exclude `worker` from the test builder."
+docs:
+  - title: Write your first test
+    url: https://aspire.dev/testing/write-your-first-test/
+  - title: Manage the AppHost in tests
+    url: https://aspire.dev/testing/manage-app-host/
+checks:
+  - id: local-catalog-volume
+    name: Normal runs keep the PostgreSQL data volume
+    type: volume
+    resource: postgres
+    path: /var/lib/postgresql
+    hint: The AppHost should still attach the volume when Bazaar:PersistCatalog is unset.
+  - id: storefront-test
+    name: The storefront test catches a missing product
+    type: tests
+    path: Bazaar.Tests
+    minTests: 1
+    mutants: [storefront-omits-product]
+    hint: Check what the response body says about the seeded product after a successful request.
+wrongFails:
+  status-only: [storefront-test]

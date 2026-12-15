@@ -1,0 +1,100 @@
+id: deploy-fix-broken
+title: Diagnose a worker that exits in Compose
+order: 3
+xp: 150
+summary: Compare the generated services to find why orders stop processing after publication.
+lesson: 03-fix-broken
+mode: deploy
+principles: [dev-prod-parity, config-drift, twelve-factor-config]
+task: |
+  Incident report: Locally, the API returned `202` for an order and the worker logged `Processed order` with the same ID. In Compose, the API still accepts orders but the worker exits before subscribing, even when the broker is already up.
+
+  Compare the `api` and `worker` service entries in the generated Compose file before editing. Fix the release without editing either service, hardcoding an address, changing the existing waits or publishing a new port.
+
+  Pass `dotnet .academy/academy.cs check` against a real local Compose deployment: the storefront must render an existing product under the supplied store name, and a new order must reach `processed`. An HTTP 202 alone doesn't pass.
+hints:
+  - "Put the two service environments side by side. Which input is shared in local development but present only on api in the artifact?"
+  - "Start with the client registrations in Bazaar.Worker/Program.cs, then follow the matching environment entries back to the AppHost."
+  - "WithDeploymentBroker injects the managed broker connection unless the deployment opts into an external one."
+  - 'Set "Broker": "managed" in Bazaar.AppHost/worker-deployment.json. Preserve the existing waits.'
+docs:
+  - title: Aspire deployment overview
+    url: https://aspire.dev/deployment/overview/
+  - title: Set up RabbitMQ in the AppHost
+    url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
+parameters:
+  store-name: Release Market
+  catalog-password: academy-local-catalog-password
+  release-probe: "true"
+checks:
+  - id: worker-references-broker
+    name: The worker's startup inputs come from the app model
+    type: reference
+    from: worker
+    to: messaging
+    hint: The worker needs a broker resource reference in publish mode, not just in a local run.
+  - id: worker-gets-broker-connection
+    name: The worker receives its release startup configuration
+    type: env
+    resource: worker
+    variable: ConnectionStrings__messaging
+    value: "{messaging.connectionString}"
+    hint: Compare the worker's connection source with the API's; a literal URL doesn't follow the messaging resource.
+  - id: worker-waits-for-broker
+    name: The worker keeps its existing startup dependency
+    type: waitsFor
+    from: worker
+    to: messaging
+    hint: Keep the worker's existing startup dependency as well as restoring its input.
+  - id: api-keeps-broker-connection
+    name: The API keeps its existing startup configuration
+    type: env
+    resource: api
+    variable: ConnectionStrings__messaging
+    value: "{messaging.connectionString}"
+    hint: Compare the API's broker configuration with the before file; fixing the worker shouldn't change it.
+  - id: worker-keeps-catalog-connection
+    name: The worker keeps its database configuration
+    type: env
+    resource: worker
+    variable: ConnectionStrings__catalogdb
+    value: "{catalogdb.connectionString}"
+    hint: The worker still needs catalogdb to record processed orders.
+  - id: broker-has-no-external-endpoint
+    name: The broker does not acquire a host-facing endpoint
+    type: endpoint
+    resource: messaging
+    external: true
+    present: false
+    hint: Service-to-service traffic belongs on the Compose network; check for an added public broker endpoint.
+  - id: deployed-storefront
+    name: The deployed storefront renders an actual catalog product
+    type: http
+    resource: web
+    path: /
+    contains: "Cast iron skillet"
+    within: 25
+    hint: Check the deployed web-to-api connection and the API's startup logs in the test stack.
+  - id: deployed-store-name
+    name: The storefront displays the store name supplied to this deployment
+    type: http
+    resource: web
+    path: /
+    contains: "<h1>Release Market</h1>"
+    hint: The release setting should reach Store__Name, not be replaced by a value baked into the image.
+  - id: deployed-order-processed
+    name: A new order is accepted and durably recorded as processed through the storefront
+    type: http
+    resource: web
+    method: POST
+    path: /academy/release-check/orders
+    body: '{"productId":5,"quantity":7}'
+    status: 200
+    json:
+      /productId: "5"
+      /quantity: "7"
+      /status: processed
+    hint: If the API accepted the order but it never became processed, compare the deployed worker's settings and logs with the API's settings.
+wrongFails:
+  local-broker-address: [deployed-order-processed]
+  worker-writes-to-wrong-database: [deployed-order-processed]

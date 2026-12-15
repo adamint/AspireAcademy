@@ -1,0 +1,73 @@
+id: polyglot-vite-frontend
+title: Fix the request from the browser
+order: 1
+xp: 125
+summary: Diagnose why the storefront loads but its same-origin catalog request fails.
+lesson: 01-vite-frontend
+principles: [dev-prod-parity]
+mode: run
+task: |
+  The storefront loads, but the catalog request returns 404.
+
+  Change `Bazaar.Storefront/vite.config.ts` so `/api/products` and `/api/products/1` return live API data from the `storefront` origin, without a browser redirect or a fixed port. Keep the existing browser URL, API routes, and external `http` endpoint. All `/api/` requests should work the same way, not just the list.
+hints:
+  - A proxy can reach the right server and still ask it for the wrong route.
+  - Compare the outgoing path from the `/api/` rule in `vite.config.ts` with the routes in `Bazaar.Api/Program.cs`.
+  - Vite's `server.proxy` option has a `rewrite` callback; its `target` only chooses where to send the request.
+  - In the existing `/api/` rule, set `rewrite` to `(path) => path.replace(/^\/api/, '')`.
+docs:
+  - title: Set up JavaScript apps in the AppHost
+    url: https://aspire.dev/integrations/frameworks/javascript/
+wrongFails:
+  no-rewrite: [vite-proxies-catalog, vite-proxies-product]
+  fake-catalog: [vite-proxies-catalog, vite-proxies-product]
+  list-only: [vite-proxies-product]
+checks:
+  - id: storefront-http
+    name: The storefront keeps its external HTTP endpoint
+    type: endpoint
+    resource: storefront
+    endpoint: http
+    scheme: http
+    external: true
+    hint: Check which endpoint Aspire exposes to the browser on storefront.
+  - id: storefront-api-env
+    name: Aspire passes the allocated API address to Vite
+    type: env
+    resource: storefront
+    variable: services__api__http__0
+    contains: "{api.bindings.http.url}"
+    hint: Check what the storefront references and which process needs the API address.
+  - id: change-catalog-price
+    name: Change the price of a real catalog item
+    type: http
+    resource: api
+    endpoint: http
+    path: /development/catalog/1/price
+    method: PUT
+    body: '{"price":37.25}'
+    status: 204
+    hint: Leave the API and its development fixture in place; the grader changes its catalog before calling Vite.
+  - id: vite-proxies-catalog
+    name: The storefront origin serves the updated catalog
+    type: http
+    resource: storefront
+    endpoint: http
+    path: /api/products
+    headers:
+      Content-Type: application/json
+    json:
+      /0/id: "1"
+      /0/name: Walnut desk organizer
+      /0/price: "37.25"
+    hint: Inspect the Vite proxy target and the exact path it forwards to the API.
+  - id: vite-proxies-product
+    name: The same storefront origin serves the live product detail
+    type: http
+    resource: storefront
+    endpoint: http
+    path: /api/products/1
+    json:
+      /id: "1"
+      /price: "37.25"
+    hint: Check that the proxy translates the prefix rather than mapping only the catalog list.

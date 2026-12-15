@@ -1,0 +1,44 @@
+id: basics-parameters
+title: Configure the store name with a parameter
+order: 4
+xp: 150
+summary: Let the AppHost set the storefront heading without changing the build.
+lesson: 05-parameters
+principles: [twelve-factor-config]
+task: |
+  The storefront's `<h1>` must display the non-secret `store-name` AppHost parameter. The app should start locally with the name `Bazaar` and honor an override without changes to the storefront or AppHost code.
+hints:
+  - "Check the source of `Store__Name`. Can the AppHost supply a different name without editing the web app or the AppHost code?"
+  - "Put the local value in `Bazaar.AppHost/appsettings.json`. Pass it to `web` from `AppHost.cs`; the storefront already reads `Store:Name`."
+  - "`AddParameter` declares the input, with values under `Parameters`. `WithEnvironment` can pass a parameter resource to a service."
+  - "Use `.WithEnvironment(\"Store__Name\", storeName)` on `web`, passing the result of `AddParameter`, not a string."
+docs:
+  - title: External parameters
+    url: https://aspire.dev/fundamentals/external-parameters/
+parameters:
+  store-name: Grader Test Market & Co
+checks:
+  - id: store-name-parameter
+    name: The AppHost has a non-secret store-name parameter
+    type: parameter
+    resource: store-name
+    secret: false
+    hint: Check the parameter's name and whether it was marked secret in the AppHost.
+  - id: web-gets-store-name
+    name: web receives the override in Store__Name
+    type: env
+    resource: web
+    variable: Store__Name
+    value: Grader Test Market & Co
+    hint: Check whether web receives the parameter or a literal copy of your local value.
+  - id: web-shows-store-name
+    name: The storefront heading renders the configured name
+    type: http
+    resource: web
+    path: /
+    contains: "<h1>Grader Test Market &amp; Co</h1>"
+    hint: Look at the visible heading, not just the browser tab title. Bazaar.Web reads Store:Name for both.
+wrongFails:
+  fixed-local-value: [web-gets-store-name]
+  parameter-not-passed: [web-gets-store-name]
+  title-only: [web-shows-store-name]

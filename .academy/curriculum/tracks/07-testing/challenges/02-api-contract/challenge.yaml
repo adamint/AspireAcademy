@@ -1,0 +1,38 @@
+id: testing-api-contract
+title: Test Bazaar under partial failure
+order: 2
+xp: 250
+summary: Verify the product API, then stop the order worker and prove an order survives the outage.
+lesson: 02-api-contract
+mode: run
+principles: [deterministic-tests, partial-failure]
+task: |
+  Extend the existing suite without editing the app. Use one isolated AppHost, with the order worker running and the AppHost's `store-name` set to `Harbor Market` at startup.
+
+  - In `BazaarTests.Api.cs`, prove GET `/products` returns product `1` as `Walnut desk organizer` at `34.00`, and that GET `/products/999999` returns exactly 404.
+  - In `BazaarTests.WorkerOutage.cs`, stop `worker` and confirm `web` still renders `<h1>Harbor Market</h1>`. While the worker is down, POST `{"productId":1,"quantity":1}` to `/orders` and verify 202 and `pending` for the returned order ID at `/development/orders/{orderId}`. Restart the worker and prove the same order becomes `processed` within 20 seconds. Restore the worker even if an assertion fails.
+
+  Keep the original storefront fact. Run `dotnet .academy/academy.cs check`.
+hints:
+  - "What does 202 prove if the worker has stopped? What would prove the order survived?"
+  - "Change startup in `BazaarFixture.cs`; exercise the outage through the `api` and `web` clients, and put the restart in `finally`."
+  - "Pass AppHost arguments to `DistributedApplicationTestingBuilder`. The supplied `WorkerControl` runs the Aspire commands and waits for their resource states."
+  - "Use `--Parameters:store-name=Harbor Market` as one argument. Give each status request a timeout, retry only `pending`, and assert the last status after polling."
+docs:
+  - title: Access resources in tests
+    url: https://aspire.dev/testing/accessing-resources/
+  - title: Pass arguments to the AppHost
+    url: https://aspire.dev/testing/manage-app-host/#pass-arguments-to-your-apphost
+checks:
+  - id: product-api-tests
+    name: The suite catches product, storefront, and order regressions
+    type: tests
+    path: Bazaar.Tests
+    minTests: 4
+    mutants: [list-price-drifts, missing-product-is-unavailable, store-name-only-reaches-title, drops-order-without-consumer]
+    hint: Assert exact caller-visible results; in the outage test, follow the returned order ID through recovery.
+wrongFails:
+  ignores-price: [product-api-tests]
+  any-error: [product-api-tests]
+  title-only: [product-api-tests]
+  checks-acceptance-only: [product-api-tests]

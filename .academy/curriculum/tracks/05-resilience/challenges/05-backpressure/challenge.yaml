@@ -1,0 +1,43 @@
+id: resilience-backpressure
+title: Reject work before the queue grows
+order: 5
+xp: 150
+summary: Admit only work the report worker can take and tell rejected callers when to try again.
+lesson: 05-backpressure
+principles: [backpressure]
+mode: run
+task: |
+  Bazaar runs one report at a time. Allow at most two waiting reports. Accept a POST to `/reports` with 202 only if the worker has room for it. If the buffer is full, return 429 with a positive `Retry-After` delay in seconds without waiting for space. Never accept and silently drop a report.
+
+  Work in `Bazaar.Api/ReportBuffer.cs` and `ReportEndpoints.cs`. The grader sends 12 concurrent requests while one report is in progress. Exactly two of those 12 may be accepted; all ten rejections must arrive promptly, and all three accepted reports must complete. Once the queue drains, a new report must be accepted.
+hints:
+  - "A bounded buffer isn't enough if callers stack up waiting to write into it. Make admission a decision, not a wait."
+  - "Look at both the channel factory in `ReportBuffer.cs` and how `POST /reports` uses its writer."
+  - "With a bounded channel in `BoundedChannelFullMode.Wait`, `TryWrite` reports a full queue immediately. A drop mode can report success even when something was dropped."
+  - "With capacity two, return 202 only when `TryWrite(job)` succeeds. Otherwise set `Retry-After` and return 429."
+checks:
+  - id: burst-sheds-excess
+    name: Three reports admitted, ten rejected quickly with Retry-After
+    type: http
+    resource: api
+    method: POST
+    path: /development/reports/burst
+    maxSeconds: 1.4
+    json: {"/accepted": "3", "/throttled": "10", "/retryAfter": "true"}
+  - id: accepted-work-finishes
+    name: All three accepted reports actually complete
+    type: http
+    resource: api
+    path: /reports/completed
+    within: 8
+    json: {"/completed": "3"}
+  - id: reopened-admission
+    name: A later caller can submit a report
+    type: http
+    resource: api
+    method: POST
+    path: /reports
+    status: 202
+wrongFails:
+  unbounded-queue: [burst-sheds-excess]
+  no-retry-after: [burst-sheds-excess]

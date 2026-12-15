@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "aspire-academy": {
+      "command": "dotnet",
+      "args": ["${workspaceFolder}/.academy/academy.cs", "mcp"]
+    }
+  }
+}

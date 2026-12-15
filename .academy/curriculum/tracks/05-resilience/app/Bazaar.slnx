@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="Bazaar.Supplier/Bazaar.Supplier.csproj" />
+  <Project Path="Bazaar.CatalogSeed/Bazaar.CatalogSeed.csproj" />
+  <Project Path="Bazaar.Api/Bazaar.Api.csproj" />
+  <Project Path="Bazaar.AppHost/Bazaar.AppHost.csproj" />
+  <Project Path="Bazaar.ServiceDefaults/Bazaar.ServiceDefaults.csproj" />
+  <Project Path="Bazaar.Web/Bazaar.Web.csproj" />
+  <Project Path="Bazaar.Worker/Bazaar.Worker.csproj" />
+</Solution>

@@ -1,0 +1,60 @@
+id: basics-add-apphost
+title: Add an AppHost
+order: 1
+xp: 100
+summary: Add an AppHost to Bazaar that runs the API and the web app.
+lesson: 02-add-an-apphost
+task: |
+  From the directory containing `Bazaar.slnx`, run `aspire init --language csharp --suppress-agent-init` to scaffold `Bazaar.AppHost`.
+  If prompted to use an organization configuration source, decline it for this lab. If `dotnet sln Bazaar.slnx list` doesn't show the AppHost, run `dotnet sln Bazaar.slnx add Bazaar.AppHost/Bazaar.AppHost.csproj`.
+
+  Make the AppHost run `Bazaar.Api` as `api` and `Bazaar.Web` as `web`. Both resources need an HTTP endpoint, but only `web` should be marked external. Leave `ApiBaseUrl` alone for now.
+hints:
+  - "Separate the project each resource runs from the endpoint a browser should open."
+  - "The resource registrations go in `Bazaar.AppHost/AppHost.cs`."
+  - "Use `AddDotnetProject` for a path-based project registration and `WithExternalHttpEndpoints` to mark existing endpoints external."
+  - "An AppHost project path is relative to the AppHost: `builder.AddDotnetProject(\"api\", \"../Bazaar.Api/Bazaar.Api.csproj\")`."
+docs:
+  - title: Add Aspire to an existing app
+    url: https://aspire.dev/get-started/add-aspire-existing-app/
+  - title: aspire init
+    url: https://aspire.dev/reference/cli/commands/aspire-init/
+checks:
+  - id: api-resource
+    name: api runs Bazaar.Api
+    type: resource
+    resource: api
+    kind: project
+    project: Bazaar.Api/Bazaar.Api.csproj
+    hint: Check the resource name and project registration for Bazaar.Api in AppHost.cs.
+  - id: web-resource
+    name: web runs Bazaar.Web
+    type: resource
+    resource: web
+    kind: project
+    project: Bazaar.Web/Bazaar.Web.csproj
+    hint: Check the resource name and project registration for Bazaar.Web in AppHost.cs.
+  - id: web-external
+    name: The web app has an external HTTP endpoint
+    type: endpoint
+    resource: web
+    scheme: http
+    external: true
+    hint: Check whether the web resource's HTTP endpoint is marked external.
+  - id: api-http
+    name: The API has an HTTP endpoint
+    type: endpoint
+    resource: api
+    scheme: http
+    hint: Check that Bazaar.Api still uses its http launch profile with an application URL.
+  - id: api-not-external
+    name: The API has no external endpoints
+    type: endpoint
+    resource: api
+    external: true
+    present: false
+    hint: Check whether the API resource is marked external by mistake.
+wrongFails:
+  wrong-resource-name: [api-resource, api-http, api-not-external]
+  exposes-api: [api-not-external]
+  swapped-projects: [api-resource, web-resource]

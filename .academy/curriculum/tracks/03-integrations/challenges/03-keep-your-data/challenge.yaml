@@ -1,0 +1,67 @@
+id: integrations-keep-data
+title: Keep your catalog between runs
+order: 3
+xp: 100
+summary: Keep catalog rows when PostgreSQL gets a new container; leave the cache disposable.
+lesson: 03-keep-your-data
+mode: run
+principles: [backing-services, disposability]
+task: |
+  Give the `postgres` server a writable named volume at the data mount for its PostgreSQL 18 image. The replacement container must be able to reuse the same volume. Don't persist Redis's response data in a named volume; it can rebuild the product list from PostgreSQL.
+  `dotnet .academy/academy.cs check` inspects the mounts, edits a catalog price, and restarts PostgreSQL. The uncached detail route must still return the edited price. It uses scratch storage, not your workspace's data. pgweb is optional.
+hints:
+  - "Which resource owns the container filesystem? A logical database inside it doesn't own a mount."
+  - "Look at the `AddPostgres` call in `Bazaar.AppHost/AppHost.cs`, not `AddDatabase`."
+  - "`WithDataVolume` picks the data directory for the image. `WithLifetime` changes when Aspire removes the container, not where PostgreSQL writes."
+  - "Chain `.WithDataVolume()` directly on `builder.AddPostgres(\"postgres\")`. Leave the `AddRedis` call without a volume."
+docs:
+  - title: Persist data with volumes
+    url: https://aspire.dev/fundamentals/persist-data-volumes/
+  - title: Set up PostgreSQL in the AppHost
+    url: https://aspire.dev/integrations/databases/postgres/postgres-host/
+checks:
+  - id: postgres-has-data-volume
+    name: PostgreSQL's data directory uses a named, writable volume
+    type: volume
+    resource: postgres
+    path: /var/lib/postgresql
+    hint: Call WithDataVolume() on the postgres server to mount the right directory for its image.
+  - id: cache-has-no-data-volume
+    name: Redis has no named, writable data volume
+    type: volume
+    resource: cache
+    present: false
+    hint: Leave the response cache disposable; only PostgreSQL owns catalog data.
+  - id: catalog-price-written
+    name: PostgreSQL accepts a catalog price edit before restart
+    type: http
+    resource: api
+    method: PUT
+    path: /development/catalog/5/price
+    body: '{"price":73.61}'
+    status: 204
+    hint: PostgreSQL must be writable and the seed job must have created product 5.
+  - id: postgres-restarted
+    name: PostgreSQL restarts and becomes ready
+    type: invoke
+    resource: postgres
+    command: resource-restart
+    within: 40
+    hint: The new PostgreSQL instance must be able to open the existing data directory.
+  - id: catalog-price-survives
+    name: The uncached detail route reads the same edited price after restart
+    type: http
+    resource: api
+    path: /products/5
+    within: 15
+    json:
+      "/id": "5"
+      "/price": "73.61"
+    hint: Persist the directory PostgreSQL actually writes. Keeping a container alive is not a volume.
+wrongFails:
+  anonymous-volume: [postgres-has-data-volume]
+  data-on-anonymous-volume: [catalog-price-survives]
+  no-data-volume: [postgres-has-data-volume]
+  postgres-17-mount: [postgres-has-data-volume]
+  persists-cache: [cache-has-no-data-volume]
+  read-only-volume: [postgres-has-data-volume]

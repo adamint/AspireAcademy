@@ -1,0 +1,174 @@
+id: integrations-messaging
+title: Accepted is not processed
+order: 4
+xp: 175
+summary: Trace an accepted order to the worker, then prove a duplicate delivery cannot fulfill it twice.
+lesson: 04-messaging
+mode: run
+principles: [at-least-once, idempotency]
+task: |
+  Wire the API and supplied worker to a RabbitMQ server named `messaging`. Both need a connection and readiness wait; `worker` also needs `catalogdb`. Add RabbitMQ hosting 17.0.1 and include the worker in `Bazaar.slnx`.
+
+  Serve the supplied order endpoint. Invalid orders must still return 400; valid orders return 202 after a confirmed publish. An accepted order must become `processed` through the worker, not during the HTTP request.
+
+  Keep the supplied Development routes. They let you inspect an order and publish its original message again, without creating a second order. After the replay, that row must show two deliveries and one fulfillment. The consumer must acknowledge each delivery after the database write succeeds, including a duplicate.
+
+  A separate order gets a one-shot PostgreSQL serialization failure on its first fulfillment write. The consumer must let RabbitMQ redeliver the unacknowledged message once; only the second attempt should commit a fulfillment.
+hints:
+  - "A broker confirm doesn't tell you who consumed the message. Once the worker gets it, a SQL commit and a broker acknowledgment still happen separately."
+  - "Compare the queue in `Bazaar.Api/OrderEndpoints.cs` to `Bazaar.Worker/OrderWorker.cs`. Then follow one order ID into the worker's SQL update."
+  - "Use `AddRabbitMQClient` in the API, initialize `OrderStatusStore` before serving, and map `MapOrderEndpoints`. Keep `autoAck: false` on `BasicConsumeAsync`."
+  - "Subscribe to `order-placed` and guard the fulfillment increment with `CASE WHEN processed THEN 0 ELSE 1 END`. Catch `PostgresException` with `PostgresErrorCodes.SerializationFailure`, then call `BasicNackAsync` with `requeue: !delivery.Redelivered` and return without acknowledging."
+docs:
+  - title: Set up RabbitMQ in the AppHost
+    url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-host/
+  - title: Connect to RabbitMQ
+    url: https://aspire.dev/integrations/messaging/rabbitmq/rabbitmq-connect/
+checks:
+  - id: messaging-broker
+    name: messaging is a RabbitMQ server
+    type: resource
+    resource: messaging
+    kind: rabbitMQServer
+    hint: Add a RabbitMQ server resource named messaging.
+  - id: worker-project
+    name: worker is a project resource
+    type: resource
+    resource: worker
+    kind: project
+    project: Bazaar.Worker/Bazaar.Worker.csproj
+    hint: Add Bazaar.Worker to the AppHost with AddDotnetProject.
+  - id: api-references-messaging
+    name: api references messaging
+    type: reference
+    from: api
+    to: messaging
+    hint: Call WithReference(messaging) on api.
+  - id: worker-references-messaging
+    name: worker references messaging
+    type: reference
+    from: worker
+    to: messaging
+    hint: Call WithReference(messaging) on worker.
+  - id: api-waits-for-messaging
+    name: api waits for messaging
+    type: waitsFor
+    from: api
+    to: messaging
+    hint: Call WaitFor(messaging) on api.
+  - id: worker-waits-for-messaging
+    name: worker waits for messaging
+    type: waitsFor
+    from: worker
+    to: messaging
+    hint: Call WaitFor(messaging) on worker.
+  - id: worker-gets-catalog-connection
+    name: worker receives the catalogdb connection string
+    type: env
+    resource: worker
+    variable: ConnectionStrings__catalogdb
+    contains: "{catalogdb.connectionString}"
+    hint: The worker writes order status to catalogdb, not to the server's default database.
+  - id: no-order-before-submit
+    name: No matching order exists before the request
+    type: http
+    resource: api
+    path: /development/orders/recent/2/3
+    status: 404
+    hint: The development status route should read actual order state and return 404 when there is no row.
+  - id: valid-order-accepted
+    name: The API accepts a valid order
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":2,"quantity":3}'
+    status: 202
+    json:
+      "/productId": "2"
+      "/quantity": "3"
+    hint: In OrderEndpoints, keep validation followed by a confirmed publish and return the accepted order.
+  - id: worker-processes-order
+    name: The accepted order becomes processed
+    type: http
+    resource: api
+    path: /development/orders/recent/2/3
+    within: 12
+    json:
+      "/productId": "2"
+      "/quantity": "3"
+      "/status": processed
+      "/deliveryCount": "1"
+      "/fulfillmentCount": "1"
+    hint: Compare the published routing key and the subscribed queue, then check the worker's status write.
+  - id: duplicate-publish-accepted
+    name: RabbitMQ confirms a replay of the same order
+    type: http
+    resource: api
+    method: POST
+    path: /development/orders/recent/2/3/replay
+    status: 202
+    hint: Wait for the worker to finish the original order before replaying it.
+  - id: duplicate-does-not-fulfill-again
+    name: Two deliveries produce one durable fulfillment
+    type: http
+    resource: api
+    path: /development/orders/recent/2/3
+    within: 12
+    json:
+      "/status": processed
+      "/deliveryCount": "2"
+      "/fulfillmentCount": "1"
+    hint: Count both delivery attempts but apply the fulfillment only on the first update of this order ID.
+  - id: invalid-order-rejected
+    name: The API rejects zero quantity
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":2,"quantity":0}'
+    status: 400
+    hint: Reject nonpositive quantities before creating an order or publishing a message.
+  - id: order-write-fault-armed
+    name: PostgreSQL will reject the next worker update once
+    type: http
+    resource: api
+    method: POST
+    path: /development/orders/write-fault
+    status: 204
+    hint: Keep the supplied Development-only fixture mapped.
+  - id: faulted-order-accepted
+    name: The API accepts a new order with the write fault armed
+    type: http
+    resource: api
+    method: POST
+    path: /orders
+    body: '{"productId":3,"quantity":7}'
+    status: 202
+    hint: Publishing an order should not wait for its fulfillment.
+  - id: order-write-fault-observed
+    name: The worker hit the injected database failure
+    type: http
+    resource: api
+    path: /development/orders/write-fault
+    within: 8
+    json:
+      "/observed": "true"
+    hint: The next real worker update must reach PostgreSQL and hit the supplied one-shot trigger.
+  - id: faulted-order-recovered
+    name: RabbitMQ redelivers after a failed write and the worker fulfills once
+    type: http
+    resource: api
+    path: /development/orders/recent/3/7
+    within: 12
+    json:
+      "/status": processed
+      "/deliveryCount": "1"
+      "/fulfillmentCount": "1"
+    hint: Do not acknowledge before commit. Negatively acknowledge the failed write so RabbitMQ can redeliver it.
+wrongFails:
+  worker-no-reference: [worker-references-messaging]
+  wrong-queue: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again, order-write-fault-observed, faulted-order-recovered]
+  accept-without-publish: [worker-processes-order, duplicate-publish-accepted, duplicate-does-not-fulfill-again, order-write-fault-observed, faulted-order-recovered]
+  repeat-fulfillment: [duplicate-does-not-fulfill-again]
+  ack-before-commit: [faulted-order-recovered]

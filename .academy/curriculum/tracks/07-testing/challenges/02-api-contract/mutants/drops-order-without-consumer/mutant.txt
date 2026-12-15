@@ -1,0 +1,1 @@
+With no worker consuming, the API returns 202 and records a pending order but never publishes it to RabbitMQ.

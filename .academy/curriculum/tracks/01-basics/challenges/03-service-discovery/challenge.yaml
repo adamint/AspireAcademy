@@ -1,0 +1,99 @@
+id: basics-service-discovery
+title: Replace the hardcoded API URL
+order: 3
+xp: 150
+summary: Make the storefront follow the API's address and its data.
+lesson: 04-service-discovery
+principles: [startup-vs-runtime]
+task: |
+  Start `web` only after `api` is ready. The storefront must use the API address Aspire supplies, not `ApiBaseUrl`, and render current products at `/` even when the API's port changes.
+
+  Keep the existing behavior on request failure for this lab. If the API loses its catalog route after startup, `web` must still answer its liveness probe, but it can't serve the live catalog.
+hints:
+  - "Look for two separate things in the AppHost: a way for web to find api and a condition for starting web."
+  - "In `AppHost.cs`, inspect the `web` resource. In `Bazaar.Web/Program.cs`, inspect the named client, not the route that renders products."
+  - "`WithReference` supplies the endpoint configuration; `WaitFor` gates on readiness. Use the discovery-enabled client from `IHttpClientFactory`."
+  - "Set the named client's `BaseAddress` to `new Uri(\"https+http://api\")`. You no longer need `ApiBaseUrl` in the web appsettings file."
+docs:
+  - title: Service discovery
+    url: https://aspire.dev/fundamentals/service-discovery/
+  - title: Health checks and WaitFor
+    url: https://aspire.dev/fundamentals/health-checks/
+checks:
+  - id: web-references-api
+    name: web references api
+    type: reference
+    from: web
+    to: api
+    hint: Check the dependency from web to api in AppHost.cs. Startup order alone doesn't pass an address.
+  - id: web-waits-for-api
+    name: web waits for api readiness
+    type: waitsFor
+    from: web
+    to: api
+    hint: Check what has to happen to api before web starts.
+  - id: web-does-not-wait-for-api-exit
+    name: web does not wait for api to exit
+    type: waitsFor
+    from: web
+    to: api
+    kind: completion
+    present: false
+    hint: Look for an extra wait that treats api as a run-to-completion job.
+  - id: web-gets-api-url
+    name: web gets the HTTP address from the api resource
+    type: env
+    resource: web
+    variable: services__api__http__0
+    value: "{api.bindings.http.url}"
+    hint: Check that web gets the endpoint from api rather than a fixed URL entered in the AppHost.
+  - id: web-shows-products
+    name: The storefront shows the original first product
+    type: http
+    resource: web
+    path: /
+    contains: "<li>Walnut desk organizer:"
+    hint: Check the named client's base address and the call to /products in Bazaar.Web/Program.cs.
+  - id: api-renames-product
+    name: The API accepts a catalog change
+    type: http
+    resource: api
+    method: POST
+    path: /_academy/rename-first-product
+    body: '{"name":"Copper kettle"}'
+    status: 204
+    hint: Check that Bazaar.Api still calls MapAcademyFixtures; the grader supplies its Development-only rename route.
+  - id: web-shows-updated-product
+    name: The storefront shows the updated product instead of the old one
+    type: http
+    resource: web
+    path: /
+    contains: "<li>Copper kettle:"
+    notContains: "<li>Walnut desk organizer:"
+    hint: Check that the storefront loads /products on each request instead of rendering a saved copy of the catalog.
+  - id: remove-catalog-after-startup
+    name: The API's catalog route becomes unavailable after the storefront starts
+    type: http
+    resource: api
+    method: POST
+    path: /_academy/remove-catalog
+    status: 204
+    hint: Check that Bazaar.Api still calls MapAcademyFixtures; the grader controls the catalog failure from there.
+  - id: web-stays-alive
+    name: The storefront is still alive without its catalog dependency
+    type: http
+    resource: web
+    path: /alive
+    hint: A readiness wait gates startup. Check that the web service itself is still running.
+  - id: live-catalog-unavailable
+    name: The live catalog request fails even though the storefront is alive
+    type: http
+    resource: web
+    path: /
+    status: 500
+    hint: Keep the original error behavior for this lab. Don't serve hardcoded products when the call to api fails.
+wrongFails:
+  extra-completion-wait: [web-does-not-wait-for-api-exit]
+  hardcoded-url: [web-shows-products, web-shows-updated-product]
+  no-wait: [web-waits-for-api]
+  static-storefront: [web-shows-updated-product, live-catalog-unavailable]

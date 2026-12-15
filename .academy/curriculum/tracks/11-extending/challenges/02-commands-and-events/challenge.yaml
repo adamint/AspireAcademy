@@ -1,0 +1,91 @@
+id: extending-commands-and-events
+title: Clear the inbox from the dashboard
+order: 2
+xp: 125
+summary: Give the local inbox a reset command and log its assigned URL when Aspire allocates it.
+lesson: 02-commands-and-events
+mode: run
+task: |
+  The dashboard needs a way to clear a seeded inbox without clearing it every time Mailpit starts.
+
+  - When endpoints are allocated, the `mail` resource log includes its assigned HTTP URL. That event performs no network request.
+  - `clear-inbox` appears on `mail` as `Clear inbox` and asks for confirmation. Invoking it clears the inbox using Mailpit's HTTP API. A rejected request fails the command.
+  - The inbox retains at most 50 messages.
+
+  Change `AddMailPit`, not the preview fixture. Leave `Bazaar.CapstoneChecks` unchanged.
+hints:
+  - "Finding an address is a lifecycle concern; deleting messages is an operator action."
+  - "Attach both to the `mail` builder in `AddMailPit`, using the web listener, not SMTP."
+  - "Use `OnResourceEndpointsAllocated`, `WithHttpCommand` and Mailpit's `MP_MAX_MESSAGES` setting."
+  - "Set `HttpCommandOptions.Method = HttpMethod.Delete` for `/api/v1/messages`, and set `ConfirmationMessage`. Use `evt.Services.GetRequiredService<ResourceLoggerService>().GetLogger(resource)` for the allocation log."
+docs:
+  - title: Custom HTTP commands
+    url: https://aspire.dev/fundamentals/http-commands/
+  - title: AppHost eventing
+    url: https://aspire.dev/app-host/eventing/
+wrongFails:
+  no-dashboard-command: [clear-inbox-command]
+  posts-instead-of-deletes: [inbox-lifecycle, clear-inbox, inbox-empty]
+checks:
+  - id: clear-inbox-command
+    name: mail has a clear-inbox command
+    type: command
+    resource: mail
+    value: clear-inbox
+    hint: Check the stable command name on mail, not its dashboard label.
+  - id: inbox-retention
+    name: mail keeps at most 50 messages
+    type: env
+    resource: mail
+    variable: MP_MAX_MESSAGES
+    value: "50"
+    hint: Check the retention setting on the Mailpit container, not the API.
+  - id: inbox-lifecycle
+    name: The command uses DELETE and allocation logs the actual URL
+    type: tests
+    path: Bazaar.CapstoneChecks/Bazaar.CapstoneChecks.csproj
+    minTests: 4
+    hint: Check the registered command's options and which resource logs the allocated address.
+  - id: mail-serving
+    name: Mailpit can accept preview traffic
+    type: http
+    resource: mail
+    endpoint: http
+    path: /readyz
+    within: 10
+    hint: Check that the Mailpit readiness URL responds before testing inbox operations.
+  - id: seed-inbox
+    name: A preview was sent before clearing the inbox
+    type: http
+    resource: api
+    endpoint: http
+    path: /dev/preview-order-email
+    method: POST
+    status: 202
+    within: 5
+    hint: Check the SMTP connection from the first challenge before debugging the command.
+  - id: inbox-seeded
+    name: The preview reaches the inbox before the command runs
+    type: http
+    resource: mail
+    endpoint: http
+    path: /api/v1/messages
+    within: 5
+    json:
+      "/messages/0/Subject": Bazaar order preview
+    hint: Check that the selected inbox received a message before asking the command to clear it.
+  - id: clear-inbox
+    name: The registered clear-inbox command succeeds
+    type: invoke
+    resource: mail
+    command: clear-inbox
+    hint: Check the method, path and named endpoint passed to the command.
+  - id: inbox-empty
+    name: Mailpit reports no messages after the command
+    type: http
+    resource: mail
+    endpoint: http
+    path: /api/v1/messages
+    json:
+      "/total": "0"
+    hint: A success result isn't enough. Check that the callback deletes messages from the same inbox the API writes to.

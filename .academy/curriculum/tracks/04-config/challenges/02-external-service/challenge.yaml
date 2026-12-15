@@ -1,0 +1,102 @@
+id: config-external-service
+title: Reference the shipping partner
+order: 2
+xp: 150
+summary: Give Bazaar a shipping-quote client that resolves a partner URL through Aspire service discovery.
+lesson: 02-external-service
+mode: run
+principles: [config-drift, timeouts]
+task: |
+  1. Model `shipping` as an external service. Read the AppHost setting `Parameters:shipping-url`; default to `https://shipping.example/v1/`. Reference it from `api` without waiting for it.
+  2. Register an HTTP client named `shipping` in Bazaar.Api. Use the logical service name and request `quote.json` without repeating `/v1/`.
+  3. Map `GET /shipping/quote`. Return the partner's `amount` and `currency` only when the amount is present and nonnegative and the currency is three uppercase ASCII letters.
+  4. Give the call a 2-second total budget, including any retries. Return a generic 502 titled `Shipping quote unavailable.` for an upstream HTTP error, timeout or invalid quote. Don't turn caller cancellation into a 502.
+hints:
+  - The partner is already running somewhere else. Bazaar needs its address in the API, not a process to start or a service to wait for.
+  - Read the URL in Bazaar.AppHost. Keep client registration and response validation in Bazaar.Api, which already gets discovery from ServiceDefaults.
+  - Use `AddExternalService` in the AppHost and reference it from the API resource. Give the named client a total `HttpClient.Timeout`.
+  - 'Use `https+http://shipping/` as the base address and `quote.json` as the request path. Use a nullable amount and catch `OperationCanceledException` only when `!ct.IsCancellationRequested`.'
+docs:
+  - title: External service API
+    url: https://aspire.dev/reference/api/csharp/aspire.hosting/externalservicebuilderextensions/methods/#addexternalservice
+  - title: Service discovery
+    url: https://aspire.dev/fundamentals/service-discovery/
+parameters:
+  shipping-url: https://quote-fixture.invalid/v1/
+wrongFails:
+  url-in-api-settings: [api-references-shipping, api-discovers-shipping]
+  duplicates-partner-prefix: [shipping-uses-discovered-path]
+  allows-empty-quote: [shipping-rejects-empty-quote]
+  no-timeout-fallback: [shipping-times-out]
+  three-second-timeout: [shipping-times-out]
+checks:
+  - id: shipping-external-resource
+    name: Shipping is an external service
+    type: resource
+    resource: shipping
+    kind: externalService
+    hint: Declare `shipping` with `AddExternalService`, not `AddContainer`.
+  - id: api-references-shipping
+    name: The API references the shipping partner
+    type: reference
+    from: api
+    to: shipping
+    hint: Call `WithReference(shipping)` on `api`.
+  - id: api-discovers-shipping
+    name: The API gets the shipping URL through service discovery
+    type: env
+    resource: api
+    variable: services__shipping__https__0
+    value: https://quote-fixture.invalid/v1/
+    hint: Let the AppHost reference inject the shipping URL instead of configuring it in Bazaar.Api.
+  - id: api-does-not-wait-for-shipping
+    name: The API doesn't wait for the shipping partner
+    type: waitsFor
+    from: api
+    to: shipping
+    present: false
+    hint: Separate passing a partner address from deciding which service blocks startup.
+  - id: shipping-uses-discovered-path
+    name: The quote comes from the partner's configured base path
+    type: http
+    resource: api
+    path: /shipping/quote
+    json:
+      /amount: "8.75"
+      /currency: CAD
+    hint: Check that the request reaches `/v1/quote.json` after resolving `shipping`, with one copy of `/v1/`.
+  - id: shipping-fixture-returns-empty-quote
+    name: The supplied partner switches to an empty JSON object
+    type: http
+    resource: api
+    path: /development/shipping/response/empty
+    method: POST
+    status: 204
+    hint: Leave AcademyFixtures.cs in place and wire the AppHost setting into the `shipping` reference.
+  - id: shipping-rejects-empty-quote
+    name: An empty quote produces a generic 502
+    type: http
+    resource: api
+    path: /shipping/quote
+    status: 502
+    json:
+      /title: Shipping quote unavailable.
+    hint: A deserialized object can still be missing required fields.
+  - id: shipping-fixture-delays-response
+    name: The supplied partner switches to a slow response
+    type: http
+    resource: api
+    path: /development/shipping/response/slow
+    method: POST
+    status: 204
+    hint: Leave AcademyFixtures.cs in place and wire the AppHost setting into the `shipping` reference.
+  - id: shipping-times-out
+    name: A slow partner gets a prompt, generic 502
+    type: http
+    resource: api
+    path: /shipping/quote
+    status: 502
+    maxSeconds: 2.8
+    json:
+      /title: Shipping quote unavailable.
+    hint: Check the total timeout on the named client, including retries, and how the handler responds when it expires.
